@@ -1,4 +1,4 @@
-# koryki measures
+# koryki measure
 
 Named aggregates of the tables of a [koryki](https://koryki.ai) catalog: the total revenue of `orders`,
 defined once, meaning the same in every query.

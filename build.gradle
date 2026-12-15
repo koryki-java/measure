@@ -82,7 +82,7 @@ subprojects {
                         name = project.provider { publishing.publications.mavenJava.artifactId }
                         // A provider, because the module's own 'description = ...' runs after this.
                         description.set(project.provider { project.description })
-                        url = 'https://github.com/koryki-java/measures'
+                        url = 'https://github.com/koryki-java/measure'
                         licenses {
                             license {
                                 name = 'The Apache License, Version 2.0'
@@ -97,9 +97,9 @@ subprojects {
                             }
                         }
                         scm {
-                            connection = 'scm:git:https://github.com/koryki-java/measures.git'
-                            developerConnection = 'scm:git:git@github.com:koryki-java/measures.git'
-                            url = 'https://github.com/koryki-java/measures'
+                            connection = 'scm:git:https://github.com/koryki-java/measure.git'
+                            developerConnection = 'scm:git:git@github.com:koryki-java/measure.git'
+                            url = 'https://github.com/koryki-java/measure'
                         }
                     }
                 }

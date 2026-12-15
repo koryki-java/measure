@@ -14,12 +14,12 @@ Only the latest release receives fixes; there are no backports.
 Please do **not** report a suspected vulnerability in a public issue, discussion or pull request.
 
 Report it privately instead, through GitHub's private vulnerability reporting:
-**[Security → Report a vulnerability](https://github.com/koryki-java/measures/security/advisories/new)**.
+**[Security → Report a vulnerability](https://github.com/koryki-java/measure/security/advisories/new)**.
 Only the maintainer can see the report.
 
 A report is easiest to act on when it names:
 
-- the affected artifact and version (e.g. `ai.koryki.measures:koryki-measures:0.5.0`) or commit,
+- the affected artifact and version (e.g. `ai.koryki.measure:koryki-measure:0.6.0`) or commit,
 - what an attacker can achieve, and under which conditions,
 - the steps, or a file, to reproduce it,
 - whether and when you intend to disclose it yourself.
@@ -36,7 +36,8 @@ The project is maintained by one person only; sorry, no guaranteed response time
 
 ## Scope
 
-This repository publishes `ai.koryki.measures:koryki-measures`, a Java library. It reads a measure
+This repository publishes `ai.koryki.measure:koryki-measure`, a Java library (0.5.0, the first
+release, was published as `ai.koryki.measures:koryki-measures`). It reads a measure
 catalog (a JSON file beside a koryki catalog) and rewrites KQL text that contains `agg()` into KQL
 text without it. It opens no database connection and runs no SQL; the rewritten KQL is rendered to SQL
 by [koryki-java/core](https://github.com/koryki-java/core).
@@ -84,7 +85,7 @@ by [koryki-java/core](https://github.com/koryki-java/core).
   gitleaks over the whole history on every push and once a week.
 - **A record of what was tested.** `docs/verification/<version>.md` names the commit, the pinned
   versions and the corpus commits a release was tested against, and is written by `./gradlew verify`.
-- **An SBOM with every release,** signed with it: `koryki-measures-<version>-cyclonedx.json`.
+- **An SBOM with every release,** signed with it: `koryki-measure-<version>-cyclonedx.json`.
 - **Stable archives.** Jars carry no build host, user name or timestamp in their manifest.
 
 ## Verifying a download
@@ -97,11 +98,11 @@ a jar against the release key:
 gpg --keyserver hkps://keys.openpgp.org --recv-keys DBB344DBC587AA7A8A3B7BB2334E2F44352285EC
 
 # 2. Download the jar and its signature.
-curl -O https://repo1.maven.org/maven2/ai/koryki/measures/koryki-measures/0.5.0/koryki-measures-0.5.0.jar
-curl -O https://repo1.maven.org/maven2/ai/koryki/measures/koryki-measures/0.5.0/koryki-measures-0.5.0.jar.asc
+curl -O https://repo1.maven.org/maven2/ai/koryki/measure/koryki-measure/0.6.0/koryki-measure-0.6.0.jar
+curl -O https://repo1.maven.org/maven2/ai/koryki/measure/koryki-measure/0.6.0/koryki-measure-0.6.0.jar.asc
 
 # 3. Verify.
-gpg --verify koryki-measures-0.5.0.jar.asc koryki-measures-0.5.0.jar
+gpg --verify koryki-measure-0.6.0.jar.asc koryki-measure-0.6.0.jar
 ```
 
 The jar is genuine when gpg reports `Good signature` **and** the line `using EDDSA key` shows
@@ -117,5 +118,5 @@ with `<verify-signatures>true</verify-signatures>`: add the key to `<trusted-key
 `gradle/verification-metadata.xml`.
 
 ```xml
-<trusted-key id="DBB344DBC587AA7A8A3B7BB2334E2F44352285EC" group="ai.koryki.measures"/>
+<trusted-key id="DBB344DBC587AA7A8A3B7BB2334E2F44352285EC" group="ai.koryki.measure"/>
 ```

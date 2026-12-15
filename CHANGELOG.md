@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- **Renamed to `measure`, incompatibly:** the artifact is now `ai.koryki.measure:koryki-measure`
+  (was `ai.koryki.measures:koryki-measures`), the repository `koryki-java/measure`, the subproject
+  `measure`. The Java packages (`ai.koryki.measure`) and the module name were already singular and
+  stay. Update the dependency coordinates; no code change is needed. 0.5.0 stays on Maven Central
+  under the old coordinates and gets no further releases there.
+
 ## [0.5.0] - 2026-12-05
 
 The first release. Named aggregates of the tables of a koryki catalog, and a rewriter that turns KQL
