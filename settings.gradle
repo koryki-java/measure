@@ -10,7 +10,7 @@ nmcpSettings {
     }
 }
 
-rootProject.name = 'ai.koryki.measures'
+rootProject.name = 'ai.koryki.measure'
 
 dependencyResolutionManagement {
     // Do not allow the project to define other repositories
@@ -27,4 +27,4 @@ dependencyResolutionManagement {
     }
 }
 
-include 'measures'
+include 'measure'
