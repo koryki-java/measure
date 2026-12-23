@@ -297,7 +297,35 @@ class AggRewriterFixturesTest extends FixturesTest {
     }
 
     @Test
-    void aPlainAggregateNextToAMeasureIsRefused() {
+    void aPlainAggregateNextToAMeasureCountsTheRowsOfTheQuery() {
+        String from = "FIND orders o, o VIA same_customer customers c\n";
+        assertPlainWithTheRowsOf(
+                from + "FETCH c.country country ASC, agg(o.order_count) n, agg(o.order_count) m",
+                from + "FETCH c.country country ASC, agg(o.order_count) n, count(o) m");
+        // in one expression with a measure, and in a predicate of its own or with a measure
+        assertPlainWithTheRowsOf(
+                from
+                        + "FILTER agg(o.order_count) > 10\n"
+                        + "FETCH c.country country ASC, round(agg(o.total_freight) / agg(o.order_count), 2) x",
+                from
+                        + "FILTER count(o) > 10\n"
+                        + "FETCH c.country country ASC, round(agg(o.total_freight) / count(o), 2) x");
+        assertPlainWithTheRowsOf(
+                from + "FILTER agg(o.order_count) > 10 FETCH c.country country ASC",
+                from + "FILTER agg(o.order_count) + count(o) > 20 FETCH c.country country ASC");
+    }
+
+    @Test
+    void aColumnNextToAPlainAggregateStaysRefused() {
+        Rewritten r =
+                rewriter.rewrite(
+                        "FIND orders o FETCH agg(o.total_freight) f, count(o) + o.freight x");
+        assertEquals(1, r.violations().size());
+        assertTrue(r.violations().get(0).contains("also reads a column"), r.toString());
+    }
+
+    @Test
+    void aPlainAggregateNextToAMeasureIsRefusedWhereRowsRepeat() {
         // count() would count the rows of the rewriter's own block, not the orders
         Rewritten r = rewriter.rewrite(HEAD + "FETCH c.country, agg(o.total_freight) + count() x");
         assertEquals(1, r.violations().size());
