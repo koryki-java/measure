@@ -608,6 +608,10 @@ public final class AggRewriter {
         private boolean distinct;
         // the query needs no layers: see fanOutFree()
         private boolean direct;
+        // the first aggregate other than agg(): it is evaluated over the rows of the query, so it
+        // is
+        // written only where the query needs no layers
+        private ParserRuleContext plainAggregate;
         // a group key that reads no column ('total'): grouped by in the plain form, which some
         // databases refuse (PostgreSQL: non-integer constant in GROUP BY)
         private boolean constantKey;
@@ -697,18 +701,15 @@ public final class AggRewriter {
                 var e = item.expression();
                 if (!aggCalls(e).isEmpty()) {
                     any = true;
-                    noRawAggregate(e);
+                    noteRawAggregate(e);
                     noFieldsOutsideAgg(e, "a FETCH item that reads a measure also reads a column");
                     for (var call : aggCalls(e)) {
                         use(call);
                     }
+                } else if (rawAggregate(e)) {
+                    noteRawAggregate(e);
+                    noFieldsOutsideAgg(e, "a FETCH item that aggregates also reads a column");
                 } else {
-                    if (rawAggregate(e)) {
-                        throw new Refusal(
-                                "a plain aggregate next to agg() is not supported: '"
-                                        + text(e)
-                                        + "'");
-                    }
                     keyOf.put(item, keys.size());
                     List<KQLParser.FieldContext> read = new ArrayList<>();
                     collect(e, KQLParser.FieldContext.class, read);
@@ -722,7 +723,7 @@ public final class AggRewriter {
             }
             for (var h : having) {
                 focus = h;
-                noRawAggregate(h);
+                noteRawAggregate(h);
                 noFieldsOutsideAgg(h, "a predicate on a measure also reads a column");
                 for (var call : aggCalls(h)) {
                     use(call);
@@ -750,7 +751,16 @@ public final class AggRewriter {
             // The layers are blocks in front of the query that holds the select; they cannot read
             // an alias of the query around it. A correlated select therefore stays where it is,
             // in the plain form, or is refused.
+            // A plain aggregate has a meaning only over the rows of the query itself, so it needs
+            // the plain form too: there each row of the measure's table is in the query once.
             direct = !rooted && (shortcuts || correlated) && !rollup && fanOutFree();
+            if (!direct && plainAggregate != null) {
+                focus = plainAggregate;
+                throw new Refusal(
+                        "a plain aggregate next to agg() is not supported: '"
+                                + text(plainAggregate)
+                                + "'");
+            }
             if (!direct) {
                 for (Layer l : layers.values()) {
                     if (l.keyless) {
@@ -851,13 +861,13 @@ public final class AggRewriter {
         }
 
         /**
-         * Next to agg() a plain aggregate would be evaluated over the rows of the rewriter's own
-         * blocks, not over the rows of the query: refused, whether it reads a column or not.
+         * Remembers a plain aggregate next to agg(). In the layered form it would be evaluated over
+         * the rows of the rewriter's own blocks, not over the rows of the query; whether the query
+         * needs that form is known only when all of it was read.
          */
-        private void noRawAggregate(ParserRuleContext root) {
-            if (rawAggregate(root)) {
-                throw new Refusal(
-                        "a plain aggregate next to agg() is not supported: '" + text(root) + "'");
+        private void noteRawAggregate(ParserRuleContext root) {
+            if (plainAggregate == null && rawAggregate(root)) {
+                plainAggregate = root;
             }
         }
 
@@ -867,8 +877,12 @@ public final class AggRewriter {
             }
         }
 
+        /** Whether a column is read outside an aggregate: outside agg(), sum(), count(). */
         private boolean fieldOutsideAgg(ParseTree t) {
-            if (t instanceof KQLParser.FunctionContext f && "agg".equals(f.func.getText())) {
+            // agg() with an OVER clause is refused by use(), which says so
+            if (t instanceof KQLParser.FunctionContext f
+                    && ("agg".equals(f.func.getText())
+                            || f.window() == null && isAggregate(f.func.getText()))) {
                 return false;
             }
             if (t instanceof KQLParser.FieldContext) {
@@ -1404,12 +1418,13 @@ public final class AggRewriter {
                 if (r.getCondition() != null) {
                     return false; // a range join: any number of rows
                 }
-                // the columns on the far side must be the whole primary key; a symmetric relation
-                // can be read both ways, so both sides must be
+                // The columns on the far side must be the whole primary key. A symmetric relation
+                // changes nothing here: a query may name its two tables in either order, but each
+                // table keeps its own columns, and a self-join was refused above.
                 if (ab && !Tables.isKey(target, r.getEndColumns())) {
                     return false;
                 }
-                if ((ba || r.isSymmetric()) && !Tables.isKey(target, r.getStartColumns())) {
+                if (ba && !Tables.isKey(target, r.getStartColumns())) {
                     return false;
                 }
             }

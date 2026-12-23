@@ -218,6 +218,18 @@ public abstract class FixturesTest {
         assertEquals(b, a, name + ": the plain form and the layers differ");
     }
 
+    /** Two queries that must give the same rows; the first is written in the plain form. */
+    protected final void assertPlainWithTheRowsOf(String expected, String kql) {
+        Rewritten r = rewriter().rewrite(kql);
+        assertTrue(r.ok(), () -> kql + " was refused: " + r.violations());
+        assertTrue(!r.kql().contains("aggd"), r.kql());
+        Rewritten e = rewriter().rewrite(expected);
+        assertTrue(e.ok(), () -> expected + " was refused: " + e.violations());
+        String wanted = rows(e.kql(), "expected");
+        assertTrue(wanted.lines().count() > 0, "no rows to compare");
+        assertEquals(wanted, rows(r.kql(), "inline"), kql);
+    }
+
     private String rows(String kql, String name) {
         String csv = new CSVAssert<>(engine(), kql, name).getCsv();
         String[] lines = csv.split("\\R");

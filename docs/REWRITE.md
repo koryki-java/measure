@@ -137,7 +137,7 @@ The spike test was a copy of each module's Northwind engine test; it is not kept
    with that reason; a table without a primary key is refused where the layers are needed (it is read in the plain form).
 4. **Not tried:** filters, HAVING, ordering and limit on dialects other than DuckDB; large data (each
    layer repeats the whole join tree and does a `DISTINCT`). Division by zero is not the rewriter's: it writes `/` as KQL and core guards the divisor with
-   `NULLIF` (NULL on every dialect, `divide_semantics`); `aZeroDivisorGivesNullAsCoreGuardsTheDivision` runs it on DuckDB. A plain aggregate mixed with `agg()` is refused.
+   `NULLIF` (NULL on every dialect, `divide_semantics`); `aZeroDivisorGivesNullAsCoreGuardsTheDivision` runs it on DuckDB. A plain aggregate next to `agg()` is written in the plain form only (see below).
 5. **Not built:** a to-many join, which needs an identity of the keys of both tables.
 6. **Where the input is parsed.** Done: `KQLReader` parses the query and the rewriter splices the *text* of the
    source graph, the row filters and the group keys, so what the user wrote is what is copied.
@@ -164,6 +164,13 @@ correct; the plain form is an optimisation, never a different meaning):
   tables (the link a query means is not decided here, so all of them must say so), none of them a
   range join. A self-join, an alias that is not an entity, and a far table without a key of the
   columns compared are never plain.
+
+A relation marked `symmetric` is no exception: a query may name its two tables in either order, but each table keeps
+its own columns.
+
+A **plain aggregate next to `agg()`** (`count_distinct(ss.customer_sk)` beside `agg(ss.tickets)`, also in one expression or
+in the `FILTER`) means an aggregate over the rows of the query. Only the plain form has those rows: in the layered form it
+would count the rows of the rewriter's own blocks, so there it is refused, and `layered()` always refuses it.
 
 A table **without a primary key** is read in the plain form (it has no `DISTINCT`, so it needs no identity of its rows) and
 refused where the layers are needed: a link that can repeat its rows, an optional link, `ROLLUP`, measures of several
@@ -409,7 +416,7 @@ query: SQLite and DuckDB differ in the last digit of a double that ends in a 5 (
 ## What the rewriter refuses
 
 `FETCH DISTINCT` with `ROLLUP`,
-a plain aggregate next to `agg`, a `FETCH` item that mixes `agg` with a column, `agg` with `OVER`, a correlated `agg` sub-query that needs layers,
+a plain aggregate next to `agg` where the query needs layers, a `FETCH` item that mixes `agg` with a column, `agg` with `OVER`, a correlated `agg` sub-query that needs layers,
 `agg` without a `FETCH`, an unknown alias or measure, a table without a primary key where the layers are needed, a column of the key or of a
 measure that is no attribute of the entity, a measure with a result type the padding is not written for (needs a
 concept: INTEGER, DECIMAL, FLOAT, TEXT, DATE, TIMESTAMP, BOOLEAN; a `count` needs none).

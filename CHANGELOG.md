@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **A plain aggregate next to `agg()`**: `FETCH d.year, agg(ss.tickets), count_distinct(ss.customer_sk)`, also
+  in one expression with a measure and in the `FILTER`. It works where the query needs no layers and is refused
+  elsewhere, as before.
+
+### Fixed
+
+- **Symmetric relations take the plain form.** A relation marked `symmetric` was never recognised as leading to one
+  row, so on a catalog that marks its relations that way every query with a link was written with layers. The rows
+  were right, the SQL was longer and slower than needed.
+
 ### Changed
 
 - **Renamed to `measure`, incompatibly:** the artifact is now `ai.koryki.measure:koryki-measure`
