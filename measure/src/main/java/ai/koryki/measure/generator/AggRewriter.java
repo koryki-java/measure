@@ -84,12 +84,11 @@ public final class AggRewriter {
     private final boolean keepBlocks;
     // rooted(): each measure's layer is rooted at its own table, see domainOf
     private final boolean rooted;
-    // Whether the fact tables of the catalog count. In the shared domain: a select that reads
-    // measures of several of them is
-    // evaluated in the rooted domain, see Driver. In the rooted domain: this is that evaluation, so
-    // a filter flows from the one side to the many where the catalog gives no direction, and what
-    // would repeat a total in every group is refused.
-    private final boolean facts;
+    // Whether measures that do not belong to each other are evaluated apart. In the shared domain:
+    // such a select is evaluated in the rooted domain, see Driver and Run.apart. In the rooted
+    // domain: this is that evaluation, so a filter flows from the one side to the many where the
+    // catalog gives no direction, and what would repeat a total in every group is refused.
+    private final boolean apart;
     // the direction a filter travels along a link or relation, by lower-case name; rooted() only
     private final Map<String, FilterDirection> directions;
 
@@ -135,12 +134,12 @@ public final class AggRewriter {
             boolean shortcuts,
             boolean keepBlocks,
             boolean rooted,
-            boolean facts,
+            boolean apart,
             Map<String, FilterDirection> directions) {
         this.shortcuts = shortcuts;
         this.keepBlocks = keepBlocks;
         this.rooted = rooted;
-        this.facts = facts;
+        this.apart = apart;
         this.directions = directions;
         this.functions = functions;
         this.schema = schema;
@@ -156,7 +155,7 @@ public final class AggRewriter {
      */
     public AggRewriter layered() {
         return new AggRewriter(
-                schema, model, measures, functions, false, keepBlocks, rooted, facts, directions);
+                schema, model, measures, functions, false, keepBlocks, rooted, apart, directions);
     }
 
     /**
@@ -197,26 +196,16 @@ public final class AggRewriter {
                 resolve(schema, model, byName));
     }
 
-    /** This rewriter for a select that reads measures of several fact tables, see {@code facts}. */
-    private AggRewriter ownFacts() {
+    /** This rewriter for a select whose measures are evaluated apart, see {@code apart}. */
+    private AggRewriter ownTables() {
         return new AggRewriter(
                 schema, model, measures, functions, false, keepBlocks, true, true, directions);
     }
 
-    private boolean isFact(Table table) {
-        TableIdentifier id = Tables.identifier(table);
-        return measures.getTables().stream()
-                .anyMatch(
-                        t ->
-                                Boolean.TRUE.equals(t.getFact())
-                                        && Run.sameTable(
-                                                ai.koryki.measure.Measures.identifier(t), id));
-    }
-
     /**
      * The same rewriter with the domain every query has by default: the source graph of the query,
-     * as written, for every measure. Whatever the catalog says about the domain, the directions and
-     * the fact tables is not used.
+     * as written, for every measure, also for measures that do not belong to each other. Whatever
+     * the catalog says about the domain and the directions is not used.
      */
     public AggRewriter shared() {
         return new AggRewriter(
@@ -283,7 +272,7 @@ public final class AggRewriter {
      */
     public AggRewriter flat() {
         return new AggRewriter(
-                schema, model, measures, functions, shortcuts, false, rooted, facts, directions);
+                schema, model, measures, functions, shortcuts, false, rooted, apart, directions);
     }
 
     /**
@@ -663,37 +652,102 @@ public final class AggRewriter {
         }
 
         /**
-         * Whether the select reads measures of at least two fact tables, and of nothing else. A
-         * measure of a dimension beside them (the employees of the stores that sold) is about the
-         * rows the query selects, so it keeps the shared domain for all. So does a link from one of
-         * the fact tables to another: a sale with its return is how a query says that only what was
-         * returned counts. Whether that was asked cannot be seen here.
+         * Whether the select reads measures of several sources that do not belong to each other:
+         * each pair of them meets in a third table, many rows of the one and many of the other for
+         * one row there (sales and returns of a product). Joined, the rows of the one would
+         * restrict the other. Where the rows of one belong to a row of the other (a sale and its
+         * store, a return and its sale), or both to the rows of a third (the store and the customer
+         * of a sale), the link says which rows are meant, and the select keeps the shared domain.
+         *
+         * <p>What the links do not say (no key, a range, a table linked to itself) counts as
+         * belonging together: then nothing changes.
          */
-        boolean severalFacts() {
-            return layers.values().stream().allMatch(l -> isFact(l.table))
-                    && layers.values().stream()
-                                    .map(l -> Tables.identifier(l.table))
-                                    .distinct()
-                                    .count()
-                            > 1
-                    && !linkedToEachOther();
+        boolean apart() {
+            List<String> homes = layers.values().stream().map(l -> l.alias).distinct().toList();
+            if (homes.size() < 2) {
+                return false;
+            }
+            ParserRuleContext before = focus;
+            try {
+                for (int i = 0; i < homes.size(); i++) {
+                    for (int j = i + 1; j < homes.size(); j++) {
+                        if (!meetInAThird(homes.get(i), homes.get(j))) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            } catch (Refusal r) {
+                return false; // a link rooted() does not take
+            } finally {
+                focus = before;
+            }
         }
 
-        private boolean linkedToEachOther() {
-            java.util.Set<String> measured =
-                    layers.values().stream()
-                            .map(l -> l.alias)
-                            .collect(java.util.stream.Collectors.toSet());
-            String previous =
-                    select.source().alias == null ? null : select.source().alias.getText();
-            for (var link : select.link()) {
-                String from = link.from != null ? link.from.getText() : previous;
-                previous = link.source().alias == null ? null : link.source().alias.getText();
-                if (measured.contains(from) && measured.contains(previous)) {
-                    return true;
+        /** Whether the way from {@code a} to {@code b} goes to one row, and later on to many. */
+        private boolean meetInAThird(String a, String b) {
+            boolean one = false;
+            boolean third = false;
+            String at = a;
+            for (Edge e : way(a, b)) {
+                String next = e.from().equals(at) ? e.to() : e.from();
+                boolean toOne = toOne(e, at, next);
+                boolean toMany = toOne(e, next, at);
+                if (!toOne && !toMany) {
+                    return false;
+                }
+                one |= toOne && !toMany;
+                third |= one && toMany && !toOne;
+                at = next;
+            }
+            return third;
+        }
+
+        /** The links of the query between two of its sources; none where they are not linked. */
+        private List<Edge> way(String a, String b) {
+            Map<String, List<Edge>> ways = new LinkedHashMap<>();
+            ways.put(a, List.of());
+            List<String> todo = new ArrayList<>(List.of(a));
+            for (int i = 0; i < todo.size() && !ways.containsKey(b); i++) {
+                String at = todo.get(i);
+                for (Edge e : edges()) {
+                    if (!e.from().equals(at) && !e.to().equals(at)) {
+                        continue;
+                    }
+                    String next = e.from().equals(at) ? e.to() : e.from();
+                    if (!ways.containsKey(next)) {
+                        List<Edge> way = new ArrayList<>(ways.get(at));
+                        way.add(e);
+                        ways.put(next, way);
+                        todo.add(next);
+                    }
                 }
             }
-            return false;
+            return ways.getOrDefault(b, List.of());
+        }
+
+        /** Whether a row of {@code near} meets at most one of {@code far} over this link. */
+        private boolean toOne(Edge e, String near, String far) {
+            TableIdentifier a = tableOfAlias(near);
+            TableIdentifier b = tableOfAlias(far);
+            if (a == null || b == null || sameTable(a, b)) {
+                return false;
+            }
+            Table target =
+                    schema.getTables().stream()
+                            .filter(t -> sameTable(b, Tables.identifier(t)))
+                            .findFirst()
+                            .orElse(null);
+            return target != null
+                    && relationsOf(e).stream()
+                            .allMatch(
+                                    r ->
+                                            r.getCondition() == null
+                                                    && Tables.isKey(
+                                                            target,
+                                                            sameTable(b, Tables.endIdentifier(r))
+                                                                    ? r.getEndColumns()
+                                                                    : r.getStartColumns()));
         }
 
         List<Rewritten.OwnTable> ownTables() {
@@ -2001,7 +2055,7 @@ public final class AggRewriter {
                     r.getName() == null
                             ? null
                             : directions.get(r.getName().toLowerCase(java.util.Locale.ROOT));
-            if (d == null && facts && !toItself(r)) {
+            if (d == null && apart && !toItself(r)) {
                 d = FilterDirection.TO_FROM;
             }
             if (d == null || d == FilterDirection.BOTH) {
@@ -2134,7 +2188,7 @@ public final class AggRewriter {
                     }
                     if (reaches.test(x)) {
                         optional.addAll(path.apply(x));
-                    } else if (facts) {
+                    } else if (apart) {
                         // crossed in, the whole total would stand in every group
                         throw new Refusal(
                                 "a group key of '" + x + "' cannot be reached from '" + home + "'");
@@ -2431,11 +2485,11 @@ public final class AggRewriter {
                 String prefix = total == 1 ? "" : "q" + (++round);
                 Run run = new Run(text, prefix);
                 Rewritten r = run.run();
-                if (facts && !rooted && run.severalFacts()) {
-                    // Joined, the rows of one fact table would restrict the other: revenue would
-                    // count only what was returned. Each is evaluated over its own table; what
+                if (apart && !rooted && run.apart()) {
+                    // Joined, the rows of one table would restrict the other: revenue would count
+                    // only what was returned. Each is evaluated over its own table; what
                     // that cannot say stays as it was.
-                    Run own = ownFacts().new Run(text, prefix);
+                    Run own = ownTables().new Run(text, prefix);
                     try {
                         r = own.run();
                         run = own;
@@ -2443,7 +2497,7 @@ public final class AggRewriter {
                     } catch (Refusal refusal) {
                         LOG.log(
                                 System.Logger.Level.DEBUG,
-                                "fact tables stay joined: " + refusal.getMessage());
+                                "measures stay joined: " + refusal.getMessage());
                     }
                 }
 

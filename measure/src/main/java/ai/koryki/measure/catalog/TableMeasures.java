@@ -21,13 +21,12 @@ import java.util.List;
 
 /**
  * The measures of one table: the table's name, its own qualifier as {@code Table.qualifier} says it
- * (absent for a table with none), the measures, and whether it is a fact table. Plain data.
+ * (absent for a table with none), and the measures. Plain data.
  */
 public class TableMeasures {
 
     private String table;
     private List<String> qualifier;
-    private Boolean fact;
     private List<Measure> measures = new ArrayList<>();
 
     public String getTable() {
@@ -44,19 +43,6 @@ public class TableMeasures {
 
     public void setQualifier(List<String> qualifier) {
         this.qualifier = qualifier == null ? null : new ArrayList<>(qualifier);
-    }
-
-    /**
-     * Whether the table records events (sales, returns, a stock count), not things (a store, a
-     * product). Null says nothing, and is false. A query that reads measures of two fact tables
-     * evaluates each over its own table, see {@code AggRewriter}.
-     */
-    public Boolean getFact() {
-        return fact;
-    }
-
-    public void setFact(Boolean fact) {
-        this.fact = fact;
     }
 
     public List<Measure> getMeasures() {

@@ -18,8 +18,8 @@ import java.util.Map;
  *     refused
  * @param problems the same reasons as {@link #violations()}, each with its range in the input
  *     query; empty when the query was not refused
- * @param ownTables the measures that were evaluated over their own fact table and not over the
- *     joined rows of the query, for whoever explains the result; mostly empty
+ * @param ownTables the measures that were evaluated over their own table and not over the joined
+ *     rows of the query, for whoever explains the result; mostly empty
  */
 public record Rewritten(
         String kql,
@@ -40,8 +40,8 @@ public record Rewritten(
     }
 
     /**
-     * A measure of a fact table that was evaluated over its own table, because the query reads
-     * measures of several fact tables.
+     * A measure that was evaluated over its own table, because the query also reads measures of a
+     * table that does not belong to it: the two only meet in a third one.
      *
      * @param measure the measure, as {@code table.measure}
      * @param notApplied the conditions of the query that do not reach the table, as written: they

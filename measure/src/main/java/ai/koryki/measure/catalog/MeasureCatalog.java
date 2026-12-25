@@ -41,9 +41,6 @@ import java.util.List;
  *   "tables": [ ... ] }
  * </pre>
  *
- * <p>A table that records events is marked as a fact table, {@code "fact": true} in its entry; a
- * query that reads measures of two of them evaluates each over its own table.
- *
  * <p>The older form, an object from table name to measures, is still read (see {@code
  * MeasureCatalogLoader}) and never written.
  *

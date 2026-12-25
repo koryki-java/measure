@@ -40,7 +40,6 @@ public final class MeasureCopy {
             TableMeasures c = new TableMeasures();
             c.setTable(entry.getTable());
             c.setQualifier(entry.getQualifier());
-            c.setFact(entry.getFact());
             entry.getMeasures().forEach(m -> c.getMeasures().add(deepCopy(m)));
             copy.getTables().add(c);
         }

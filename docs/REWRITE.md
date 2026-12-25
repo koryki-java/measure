@@ -378,7 +378,7 @@ a `count`, NULL for a `sum`, and whatever a `coalesce` or a ratio makes of them,
 functions and no type to write. The shared domain does not need it: there every layer has every group and the
 merge overwrites the padding, so it stays a typed NULL (see Open points, 1).
 
-## Measures of several fact tables
+## Measures that do not belong to each other
 
 ```
 FIND item i, i VIA same_item store_sales ss, i VIA same_item store_returns sr
@@ -386,27 +386,30 @@ FETCH i.category category, agg(ss.revenue) revenue, agg(sr.refunded) refunded
 ```
 
 In the shared domain `revenue` counts only the sales of products that were also returned. That is what the query says,
-and hardly ever what was asked. Where the catalog marks both tables with `"fact": true`, the select is evaluated as
-`rooted()` does it, each measure over its own table. This is decided for each select of a query, by the measures it
-reads:
+and hardly ever what was asked. So the select is evaluated as `rooted()` does it, each measure over its own table. The
+catalog says nothing about it: the relations and the primary keys show how the tables with measures are linked in this
+query. It is decided for each select:
 
-| The select reads measures of | Domain |
+| How the tables with measures are linked | Domain |
 |---|---|
-| one table | shared: in `profit of what was returned` the link to the returns is the restriction that is meant |
-| a fact table and a dimension (`store_sales` and `store`) | shared: `employees of the stores that sold` is about the stores in the query |
-| two fact tables linked to each other (`ss VIA same_sale store_returns sr`) | shared: the query says that only sales with a return count, and that may be what was asked |
-| two or more fact tables, nothing else, that meet in other tables | each its own |
+| only one table has measures | shared: in `profit of what was returned` the link to the returns is the restriction that is meant |
+| many rows of one belong to a row of the other (`store_sales` and `store`) | shared: `employees of the stores that sold` is about the stores in the query |
+| the same, for two kinds of events (`ss VIA same_sale store_returns sr`) | shared: the query says that only sales with a return count, and that may be what was asked |
+| they belong to the rows of a third table (the store and the customer of a sale) | shared |
+| many rows of each belong to a row of a third table (sales and returns of a product), for every pair | each its own |
+
+A link without a key, over a range or from a table to itself keeps the shared domain.
 
 Differences from `rooted()`: a relation the catalog gives no direction lets a filter flow from the one side to the many
 (`to_from`), so a filter on the date of the sale does not restrict the returns through the product they share. A group
 key that one of the tables cannot reach is not crossed in, as the whole total would then stand in every group.
 
 What cannot be evaluated that way (such a key, a `FULL` or `CROSS` link, a filter over two tables) keeps the shared
-domain, as if the tables were not marked; the reason is in the debug log. `Rewritten.ownTables()` lists the measures that
+domain; the reason is in the debug log. `Rewritten.ownTables()` lists the measures that
 were evaluated over their own table, each with the conditions of the query that do not restrict it, for whoever explains
 the result. Only `agg()` is covered: `sum(ss.net_paid)` counts the joined rows, as it always did.
 
-`FactTablesTest` compares every case with a query of one fact table.
+`OwnTableTest` compares every case with a query of one table.
 
 ## The corpus on every dialect
 

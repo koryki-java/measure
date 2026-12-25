@@ -17,6 +17,7 @@
 package ai.koryki.measure.generator.tpcds;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ai.koryki.catalog.CatalogLoader;
@@ -32,8 +33,6 @@ import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
 import ai.koryki.kql.HeaderInfo;
 import ai.koryki.measure.MeasureCatalogLoader;
-import ai.koryki.measure.MeasureCopy;
-import ai.koryki.measure.catalog.MeasureCatalog;
 import ai.koryki.measure.generator.AggRewriter;
 import ai.koryki.measure.generator.Rewritten;
 import java.io.IOException;
@@ -51,11 +50,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 /**
- * Measures of two fact tables in one select: each is evaluated over its own table. The truth is
- * always a query of one fact table, so nothing here compares the rewriter with itself.
+ * Measures of two tables that only meet in a third one, sales and returns of a product: each is
+ * evaluated over its own table. Seen from the links of the query, without a word in the catalog.
+ * The truth is always a query of one table, so nothing here compares the rewriter with itself.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class FactTablesTest {
+class OwnTableTest {
 
     private static final String CATALOG = "/ai/koryki/duckdb/databases/tpcds";
     private static final Pattern FIELD = Pattern.compile("\"((?:[^\"]|\"\")*)\"");
@@ -83,30 +83,21 @@ class FactTablesTest {
               { "table": "store_returns", "measures": [
                 { "name": "refunded", "expression": "sum(sr_return_amt)" } ] },
               { "table": "store", "measures": [
-                { "name": "total_employees", "expression": "sum(s_number_employees)" } ] } ] }
+                { "name": "total_employees", "expression": "sum(s_number_employees)" } ] },
+              { "table": "customer", "measures": [
+                { "name": "customers", "expression": "count(c_customer_sk)" } ] } ] }
             """;
 
-    private AggRewriter plain; // no table is marked
-    private AggRewriter marked;
+    private AggRewriter rewriter;
+    private AggRewriter shared;
     private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
 
     @BeforeAll
     void setup() throws IOException {
         Schema schema = CatalogLoader.db(CATALOG);
         Model model = CatalogLoader.model(CATALOG + "/model", Locale.ENGLISH);
-        MeasureCatalog unmarked = MeasureCatalogLoader.read(MEASURES, schema);
-        plain = new AggRewriter(schema, model, unmarked);
-        MeasureCatalog facts = MeasureCopy.deepCopy(unmarked);
-        facts.getTables().stream()
-                .filter(t -> !t.getTable().equals("store"))
-                .forEach(t -> t.setFact(true));
-        // through the copy and the file format, so the mark is read as it is written
-        marked =
-                new AggRewriter(
-                        schema,
-                        model,
-                        MeasureCatalogLoader.read(
-                                MeasureCatalogLoader.toJson(MeasureCopy.deepCopy(facts)), schema));
+        rewriter = new AggRewriter(schema, model, MeasureCatalogLoader.read(MEASURES, schema));
+        shared = rewriter.shared();
         Path file = Files.createTempFile("tpcds-", ".duckdb");
         file.toFile().deleteOnExit();
         engine =
@@ -122,10 +113,10 @@ class FactTablesTest {
                         .build();
     }
 
-    private List<List<String>> rows(AggRewriter rewriter, String kql) {
-        Rewritten r = rewriter.rewrite(kql);
+    private List<List<String>> rows(AggRewriter by, String kql) {
+        Rewritten r = by.rewrite(kql);
         assertTrue(r.ok(), () -> r.violations().toString());
-        String[] lines = new CSVAssert<>(engine, r.kql(), "facts").getCsv().split("\\R");
+        String[] lines = new CSVAssert<>(engine, r.kql(), "own").getCsv().split("\\R");
         List<List<String>> rows = new ArrayList<>();
         for (int i = 1; i < lines.length; i++) {
             Matcher m = FIELD.matcher(lines[i]);
@@ -145,22 +136,22 @@ class FactTablesTest {
     }
 
     private void bothAreWhole(String kql) {
-        List<List<String>> rows = rows(marked, kql);
-        assertEquals(rows(plain, REVENUE), with(rows, 1));
-        assertEquals(rows(plain, REFUNDED), with(rows, 2));
+        List<List<String>> rows = rows(rewriter, kql);
+        assertEquals(rows(shared, REVENUE), with(rows, 1));
+        assertEquals(rows(shared, REFUNDED), with(rows, 2));
     }
 
     private void staysAsItWas(String kql) {
-        assertTrue(plain.rewrite(kql).ok(), () -> plain.rewrite(kql).violations().toString());
-        assertEquals(plain.rewrite(kql).kql(), marked.rewrite(kql).kql());
-        assertTrue(marked.rewrite(kql).ownTables().isEmpty());
+        assertTrue(shared.rewrite(kql).ok(), () -> shared.rewrite(kql).violations().toString());
+        assertEquals(shared.rewrite(kql).kql(), rewriter.rewrite(kql).kql());
+        assertTrue(rewriter.rewrite(kql).ownTables().isEmpty());
     }
 
     @Test
-    void eachFactTableIsReadWhole() {
+    void eachTableIsReadWhole() {
         bothAreWhole(BOTH + FETCH);
-        assertEquals(2, marked.rewrite(BOTH + FETCH).ownTables().size());
-        assertTrue(plain.rewrite(BOTH + FETCH).ownTables().isEmpty());
+        assertEquals(2, rewriter.rewrite(BOTH + FETCH).ownTables().size());
+        assertTrue(shared.rewrite(BOTH + FETCH).ownTables().isEmpty());
     }
 
     @Test
@@ -177,37 +168,37 @@ class FactTablesTest {
     }
 
     @Test
-    void aFilterRestrictsTheFactTableItIsLinkedTo() {
+    void aFilterRestrictsTheTableItIsLinkedTo() {
         String sold =
                 "FIND store_sales ss, ss VIA same_item item i, ss VIA same_sold_date date_dim d";
         String kql = BOTH + ", ss VIA same_sold_date date_dim d FILTER d.year = 2001" + FETCH;
-        List<List<String>> rows = rows(marked, kql);
+        List<List<String>> rows = rows(rewriter, kql);
         assertEquals(
                 rows(
-                        plain,
+                        shared,
                         sold
                                 + " FILTER d.year = 2001"
                                 + " FETCH i.category category ASC, agg(ss.revenue) revenue"),
                 with(rows, 1));
-        assertEquals(rows(plain, REFUNDED), with(rows, 2));
+        assertEquals(rows(shared, REFUNDED), with(rows, 2));
         // and the rewriter says which figure the condition does not touch
         assertEquals(
                 List.of(
                         new Rewritten.OwnTable("store_sales.revenue", List.of()),
                         new Rewritten.OwnTable("store_returns.refunded", List.of("d.year = 2001"))),
-                marked.rewrite(kql).ownTables());
+                rewriter.rewrite(kql).ownTables());
     }
 
     @Test
     void aFilterOnTheSharedTableRestrictsBoth() {
         String only = " FILTER i.category = 'Books'";
-        List<List<String>> rows = rows(marked, BOTH + only + FETCH);
+        List<List<String>> rows = rows(rewriter, BOTH + only + FETCH);
         assertEquals(1, rows.size());
         assertEquals(
-                rows(plain, REVENUE).stream().filter(r -> r.get(0).equals("Books")).toList(),
+                rows(shared, REVENUE).stream().filter(r -> r.get(0).equals("Books")).toList(),
                 with(rows, 1));
         assertEquals(
-                rows(plain, REFUNDED).stream().filter(r -> r.get(0).equals("Books")).toList(),
+                rows(shared, REFUNDED).stream().filter(r -> r.get(0).equals("Books")).toList(),
                 with(rows, 2));
     }
 
@@ -219,11 +210,11 @@ class FactTablesTest {
                         + " FETCH i.category category, agg(ss.revenue) revenue, agg(sr.refunded) refunded)"
                         + " FIND b x FETCH x.category category ASC, x.revenue revenue, x.refunded refunded";
         bothAreWhole(kql);
-        assertEquals(2, marked.rewrite(kql).ownTables().size());
+        assertEquals(2, rewriter.rewrite(kql).ownTables().size());
     }
 
     @Test
-    void oneFactTableStaysAsItWas() {
+    void oneTableStaysAsItWas() {
         // the profit of what was returned: the link to the returns is the restriction meant
         staysAsItWas(
                 "FIND store_returns sr, sr VIA same_sale store_sales ss, ss VIA same_item item i"
@@ -231,7 +222,7 @@ class FactTablesTest {
     }
 
     @Test
-    void aMeasureOfADimensionStaysAsItWas() {
+    void aStoreAndItsSalesStayAsTheyWere() {
         // the employees of the stores that sold something, not of all stores
         staysAsItWas(
                 "FIND store s, s VIA same_store store_sales ss"
@@ -249,9 +240,32 @@ class FactTablesTest {
     }
 
     @Test
-    void sharedIgnoresTheMark() {
-        assertTrue(plain.rewrite(BOTH + FETCH).ok());
-        assertEquals(
-                plain.rewrite(BOTH + FETCH).kql(), marked.shared().rewrite(BOTH + FETCH).kql());
+    void theStoreAndTheCustomerOfASaleStayAsTheyWere() {
+        // they meet in the sale: many sales for a store, one store for a sale
+        staysAsItWas(
+                "FIND store_sales ss, ss VIA same_store store s, ss VIA same_customer customer c"
+                        + " FETCH agg(s.total_employees) employees, agg(c.customers) customers");
+    }
+
+    @Test
+    void theSameTableTwiceIsReadTwice() {
+        // two years side by side, not only the products sold in both
+        String kql =
+                "FIND item i, i VIA same_item store_sales a, a VIA same_sold_date date_dim d,"
+                        + " i VIA same_item store_sales b, b VIA same_sold_date date_dim e"
+                        + " FILTER d.year = 2001 AND e.year = 2002"
+                        + " FETCH i.category category ASC, agg(a.revenue) before, agg(b.revenue) after";
+        String year =
+                "FIND store_sales ss, ss VIA same_item item i, ss VIA same_sold_date date_dim d"
+                        + " FILTER d.year = %d FETCH i.category category ASC, agg(ss.revenue) revenue";
+        List<List<String>> rows = rows(rewriter, kql);
+        assertEquals(rows(shared, year.formatted(2001)), with(rows, 1));
+        assertEquals(rows(shared, year.formatted(2002)), with(rows, 2));
+    }
+
+    @Test
+    void sharedJoinsThem() {
+        assertTrue(shared.rewrite(BOTH + FETCH).ownTables().isEmpty());
+        assertNotEquals(shared.rewrite(BOTH + FETCH).kql(), rewriter.rewrite(BOTH + FETCH).kql());
     }
 }
