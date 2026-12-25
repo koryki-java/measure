@@ -6,6 +6,11 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Measures that do not belong to each other are each calculated over their own table.** Sales and returns that a
+  query links only through the product used to be joined, so revenue counted only products that were also returned,
+  **without an error**. The links of the query show it: many rows of the one and many of the other for one product. A
+  sale and its store, or a return linked to its sale, stay as they were. `shared()` gives the old result.
+  `Rewritten.ownTables()` names those measures and the conditions that do not reach each of them.
 - **A plain aggregate next to `agg()`**: `FETCH d.year, agg(ss.tickets), count_distinct(ss.customer_sk)`, also
   in one expression with a measure and in the `FILTER`. It works where the query needs no layers and is refused
   elsewhere, as before.

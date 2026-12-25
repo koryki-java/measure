@@ -84,6 +84,11 @@ public final class AggRewriter {
     private final boolean keepBlocks;
     // rooted(): each measure's layer is rooted at its own table, see domainOf
     private final boolean rooted;
+    // Whether measures that do not belong to each other are evaluated apart. In the shared domain:
+    // such a select is evaluated in the rooted domain, see Driver and Run.apart. In the rooted
+    // domain: this is that evaluation, so a filter flows from the one side to the many where the
+    // catalog gives no direction, and what would repeat a total in every group is refused.
+    private final boolean apart;
     // the direction a filter travels along a link or relation, by lower-case name; rooted() only
     private final Map<String, FilterDirection> directions;
 
@@ -106,6 +111,7 @@ public final class AggRewriter {
                 true,
                 true,
                 measures != null && measures.getDomain() == MeasureDomain.ROOTED,
+                measures != null && measures.getDomain() != MeasureDomain.ROOTED,
                 catalogDirections(measures));
     }
 
@@ -128,10 +134,12 @@ public final class AggRewriter {
             boolean shortcuts,
             boolean keepBlocks,
             boolean rooted,
+            boolean apart,
             Map<String, FilterDirection> directions) {
         this.shortcuts = shortcuts;
         this.keepBlocks = keepBlocks;
         this.rooted = rooted;
+        this.apart = apart;
         this.directions = directions;
         this.functions = functions;
         this.schema = schema;
@@ -147,7 +155,7 @@ public final class AggRewriter {
      */
     public AggRewriter layered() {
         return new AggRewriter(
-                schema, model, measures, functions, false, keepBlocks, rooted, directions);
+                schema, model, measures, functions, false, keepBlocks, rooted, apart, directions);
     }
 
     /**
@@ -184,17 +192,24 @@ public final class AggRewriter {
                 false,
                 keepBlocks,
                 true,
+                false,
                 resolve(schema, model, byName));
+    }
+
+    /** This rewriter for a select whose measures are evaluated apart, see {@code apart}. */
+    private AggRewriter ownTables() {
+        return new AggRewriter(
+                schema, model, measures, functions, false, keepBlocks, true, true, directions);
     }
 
     /**
      * The same rewriter with the domain every query has by default: the source graph of the query,
-     * as written, for every measure. Whatever the catalog says about the domain and the directions
-     * is not used.
+     * as written, for every measure, also for measures that do not belong to each other. Whatever
+     * the catalog says about the domain and the directions is not used.
      */
     public AggRewriter shared() {
         return new AggRewriter(
-                schema, model, measures, functions, shortcuts, keepBlocks, false, Map.of());
+                schema, model, measures, functions, shortcuts, keepBlocks, false, false, Map.of());
     }
 
     /**
@@ -257,7 +272,7 @@ public final class AggRewriter {
      */
     public AggRewriter flat() {
         return new AggRewriter(
-                schema, model, measures, functions, shortcuts, false, rooted, directions);
+                schema, model, measures, functions, shortcuts, false, rooted, apart, directions);
     }
 
     /**
@@ -412,7 +427,8 @@ public final class AggRewriter {
                     r.columns(),
                     r.violations(),
                     r.map().withTail(kql, cut, "\n"),
-                    r.problems());
+                    r.problems(),
+                    r.ownTables());
         } catch (Refusal r) {
             if (!r.located()) {
                 r.from = 0;
@@ -620,6 +636,9 @@ public final class AggRewriter {
         // the row conjuncts of the FILTER, in the order of the texts passed to build()
         private final List<KQLParser.Logical_expressionContext> rowParts = new ArrayList<>();
 
+        // what each measure layer leaves out of the filter, in the rooted domain
+        private final Map<Layer, List<String>> notApplied = new LinkedHashMap<>();
+
         // the names of its blocks, so that several selects of one query do not clash
         private final String prefix;
         // what it produced: the blocks, and the query that reads them
@@ -630,6 +649,115 @@ public final class AggRewriter {
             this.in = in;
             this.kql = in.text;
             this.prefix = prefix;
+        }
+
+        /**
+         * Whether the select reads measures of several sources that do not belong to each other:
+         * each pair of them meets in a third table, many rows of the one and many of the other for
+         * one row there (sales and returns of a product). Joined, the rows of the one would
+         * restrict the other. Where the rows of one belong to a row of the other (a sale and its
+         * store, a return and its sale), or both to the rows of a third (the store and the customer
+         * of a sale), the link says which rows are meant, and the select keeps the shared domain.
+         *
+         * <p>What the links do not say (no key, a range, a table linked to itself) counts as
+         * belonging together: then nothing changes.
+         */
+        boolean apart() {
+            List<String> homes = layers.values().stream().map(l -> l.alias).distinct().toList();
+            if (homes.size() < 2) {
+                return false;
+            }
+            ParserRuleContext before = focus;
+            try {
+                for (int i = 0; i < homes.size(); i++) {
+                    for (int j = i + 1; j < homes.size(); j++) {
+                        if (!meetInAThird(homes.get(i), homes.get(j))) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            } catch (Refusal r) {
+                return false; // a link rooted() does not take
+            } finally {
+                focus = before;
+            }
+        }
+
+        /** Whether the way from {@code a} to {@code b} goes to one row, and later on to many. */
+        private boolean meetInAThird(String a, String b) {
+            boolean one = false;
+            boolean third = false;
+            String at = a;
+            for (Edge e : way(a, b)) {
+                String next = e.from().equals(at) ? e.to() : e.from();
+                boolean toOne = toOne(e, at, next);
+                boolean toMany = toOne(e, next, at);
+                if (!toOne && !toMany) {
+                    return false;
+                }
+                one |= toOne && !toMany;
+                third |= one && toMany && !toOne;
+                at = next;
+            }
+            return third;
+        }
+
+        /** The links of the query between two of its sources; none where they are not linked. */
+        private List<Edge> way(String a, String b) {
+            Map<String, List<Edge>> ways = new LinkedHashMap<>();
+            ways.put(a, List.of());
+            List<String> todo = new ArrayList<>(List.of(a));
+            for (int i = 0; i < todo.size() && !ways.containsKey(b); i++) {
+                String at = todo.get(i);
+                for (Edge e : edges()) {
+                    if (!e.from().equals(at) && !e.to().equals(at)) {
+                        continue;
+                    }
+                    String next = e.from().equals(at) ? e.to() : e.from();
+                    if (!ways.containsKey(next)) {
+                        List<Edge> way = new ArrayList<>(ways.get(at));
+                        way.add(e);
+                        ways.put(next, way);
+                        todo.add(next);
+                    }
+                }
+            }
+            return ways.getOrDefault(b, List.of());
+        }
+
+        /** Whether a row of {@code near} meets at most one of {@code far} over this link. */
+        private boolean toOne(Edge e, String near, String far) {
+            TableIdentifier a = tableOfAlias(near);
+            TableIdentifier b = tableOfAlias(far);
+            if (a == null || b == null || sameTable(a, b)) {
+                return false;
+            }
+            Table target =
+                    schema.getTables().stream()
+                            .filter(t -> sameTable(b, Tables.identifier(t)))
+                            .findFirst()
+                            .orElse(null);
+            return target != null
+                    && relationsOf(e).stream()
+                            .allMatch(
+                                    r ->
+                                            r.getCondition() == null
+                                                    && Tables.isKey(
+                                                            target,
+                                                            sameTable(b, Tables.endIdentifier(r))
+                                                                    ? r.getEndColumns()
+                                                                    : r.getStartColumns()));
+        }
+
+        List<Rewritten.OwnTable> ownTables() {
+            return uses.values().stream()
+                    .map(
+                            u ->
+                                    new Rewritten.OwnTable(
+                                            u.layer.table.getName() + "." + u.measure.getName(),
+                                            notApplied.getOrDefault(u.layer, List.of())))
+                    .toList();
         }
 
         Mapped decode(String marked) {
@@ -1927,6 +2055,9 @@ public final class AggRewriter {
                     r.getName() == null
                             ? null
                             : directions.get(r.getName().toLowerCase(java.util.Locale.ROOT));
+            if (d == null && apart && !toItself(r)) {
+                d = FilterDirection.TO_FROM;
+            }
             if (d == null || d == FilterDirection.BOTH) {
                 return true;
             }
@@ -1945,6 +2076,10 @@ public final class AggRewriter {
                                 + "') has no meaning here: use BOTH or NONE");
             }
             return d == FilterDirection.FROM_TO ? farIsStart : !farIsStart;
+        }
+
+        private static boolean toItself(ai.koryki.catalog.schema.Relation r) {
+            return sameTable(Tables.startIdentifier(r), Tables.endIdentifier(r));
         }
 
         private static java.util.Set<String> aliasesOf(ParseTree t) {
@@ -2037,6 +2172,10 @@ public final class AggRewriter {
                             inner.addAll(path.apply(x));
                         }
                     }
+                } else {
+                    notApplied
+                            .computeIfAbsent(l, k -> new ArrayList<>())
+                            .add(text(rowParts.get(i)));
                 }
             }
             // the aliases the keys read: joined from the measure, or crossed in
@@ -2049,6 +2188,10 @@ public final class AggRewriter {
                     }
                     if (reaches.test(x)) {
                         optional.addAll(path.apply(x));
+                    } else if (apart) {
+                        // crossed in, the whole total would stand in every group
+                        throw new Refusal(
+                                "a group key of '" + x + "' cannot be reached from '" + home + "'");
                     } else {
                         crossed.add(x);
                     }
@@ -2287,6 +2430,7 @@ public final class AggRewriter {
         private final List<Mapped> parts = new ArrayList<>(); // the WITH blocks, as text
         private Mapped main;
         private final Map<String, OutputColumn> columns = new LinkedHashMap<>();
+        private final List<Rewritten.OwnTable> ownTables = new ArrayList<>();
         private final String original;
 
         Driver(String original) {
@@ -2333,15 +2477,29 @@ public final class AggRewriter {
                             columns,
                             List.of(),
                             SourceMap.of(original, fullMapped),
-                            List.of());
+                            List.of(),
+                            ownTables);
                 }
                 KQLParser.SelectContext s = innermost(marked);
-                Run run =
-                        new Run(
-                                fullMapped.slice(
-                                        s.start.getStartIndex(), s.stop.getStopIndex() + 1),
-                                total == 1 ? "" : "q" + (++round));
+                Mapped text = fullMapped.slice(s.start.getStartIndex(), s.stop.getStopIndex() + 1);
+                String prefix = total == 1 ? "" : "q" + (++round);
+                Run run = new Run(text, prefix);
                 Rewritten r = run.run();
+                if (apart && !rooted && run.apart()) {
+                    // Joined, the rows of one table would restrict the other: revenue would count
+                    // only what was returned. Each is evaluated over its own table; what
+                    // that cannot say stays as it was.
+                    Run own = ownTables().new Run(text, prefix);
+                    try {
+                        r = own.run();
+                        run = own;
+                        ownTables.addAll(own.ownTables());
+                    } catch (Refusal refusal) {
+                        LOG.log(
+                                System.Logger.Level.DEBUG,
+                                "measures stay joined: " + refusal.getMessage());
+                    }
+                }
 
                 int at = s.start.getStartIndex();
                 int part = parts.size(); // the main query, unless the select is in a block
