@@ -58,6 +58,10 @@ Besides the tables the file may say how measures are evaluated: `"domain"` (`sha
 read only by the `rooted` domain. They are checked against the schema with the tables. See *A domain for every
 measure* in [REWRITE.md](docs/REWRITE.md).
 
+`"fact": true` in the entry of a table says that it records events (sales, returns), not things (stores, products). A
+query that reads measures of two fact tables then evaluates each over its own table; see *Measures of several fact
+tables* in [REWRITE.md](docs/REWRITE.md).
+
 One entry per table. A table with a qualifier of its own (`Table.qualifier` in the catalog) says it with
 `"qualifier": ["archive"]` next to `table`, so the same table name in two schemas has measures of its
 own. The older form, an object from table name to measures, is still read and never written.

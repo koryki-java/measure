@@ -18,13 +18,40 @@ import java.util.Map;
  *     refused
  * @param problems the same reasons as {@link #violations()}, each with its range in the input
  *     query; empty when the query was not refused
+ * @param ownTables the measures that were evaluated over their own fact table and not over the
+ *     joined rows of the query, for whoever explains the result; mostly empty
  */
 public record Rewritten(
         String kql,
         Map<String, OutputColumn> columns,
         List<String> violations,
         SourceMap map,
-        List<Problem> problems) {
+        List<Problem> problems,
+        List<OwnTable> ownTables) {
+
+    /** Without {@link #ownTables()}: no measure was evaluated over its own table. */
+    public Rewritten(
+            String kql,
+            Map<String, OutputColumn> columns,
+            List<String> violations,
+            SourceMap map,
+            List<Problem> problems) {
+        this(kql, columns, violations, map, problems, List.of());
+    }
+
+    /**
+     * A measure of a fact table that was evaluated over its own table, because the query reads
+     * measures of several fact tables.
+     *
+     * @param measure the measure, as {@code table.measure}
+     * @param notApplied the conditions of the query that do not reach the table, as written: they
+     *     do not restrict this measure
+     */
+    public record OwnTable(String measure, List<String> notApplied) {
+        public OwnTable {
+            notApplied = List.copyOf(notApplied);
+        }
+    }
 
     /**
      * One reason a query was refused, and where in the query the user wrote it.
@@ -39,6 +66,7 @@ public record Rewritten(
         columns = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(columns));
         violations = List.copyOf(violations);
         problems = problems == null ? List.of() : List.copyOf(problems);
+        ownTables = ownTables == null ? List.of() : List.copyOf(ownTables);
     }
 
     public boolean ok() {

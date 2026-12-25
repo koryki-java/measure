@@ -6,6 +6,11 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Fact tables.** An entry of the measure catalog may say `"fact": true`: the table records events (sales,
+  returns). A select that reads measures of two or more fact tables, of no other table, and does not link them to each
+  other, evaluates each over its own table, so revenue no longer counts only products that were also returned. Without
+  the mark nothing changes.
+  `Rewritten.ownTables()` names those measures and the conditions that do not reach each of them.
 - **A plain aggregate next to `agg()`**: `FETCH d.year, agg(ss.tickets), count_distinct(ss.customer_sk)`, also
   in one expression with a measure and in the `FILTER`. It works where the query needs no layers and is refused
   elsewhere, as before.
