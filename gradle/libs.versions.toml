@@ -9,7 +9,7 @@ cyclonedx = "3.6.1"
 google-java-format = "1.36.1"
 
 # One version per koryki repository this project builds against.
-koryki-core = "0.5.1"
+koryki-core = "0.5.3-messages-SNAPSHOT"
 # The northwind repository: the catalog (with its measures.json) and the shared fixture corpus.
 koryki-northwind-catalog-version = "0.5.3"
 # The tpcds repository: the catalog (with its measures.json) and the DuckDB database.
