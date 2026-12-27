@@ -30,7 +30,7 @@ public final class MeasureQueryRewriter implements QueryRewriter {
         if (!rewritten.ok()) {
             throw new ValidateException(
                     rewritten.problems().stream()
-                            .map(p -> new Violation(CATEGORY, "agg", p.range(), p.message()))
+                            .map(p -> new Violation(CATEGORY, "agg", p.range(), p.text()))
                             .toList());
         }
         if (rewritten.map() == null || rewritten.kql().equals(kql)) {

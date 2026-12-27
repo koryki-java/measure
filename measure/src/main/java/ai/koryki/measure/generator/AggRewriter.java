@@ -1,5 +1,6 @@
 package ai.koryki.measure.generator;
 
+import ai.koryki.antlr.Message;
 import ai.koryki.catalog.Tables;
 import ai.koryki.catalog.domain.Attribute;
 import ai.koryki.catalog.domain.Entity;
@@ -385,7 +386,7 @@ public final class AggRewriter {
             KQLParser.QueryContext ctx = reader.getQuery();
             if (!reader.getPanic().isEmpty()) {
                 var at = reader.getPanic().get(0);
-                throw new Refusal("syntax error in the query").panic(at.getLine(), at.getCol());
+                throw new Refusal(MeasureText.of("syntax")).panic(at.getLine(), at.getCol());
             }
             return ctx;
         } catch (Refusal r) {
@@ -396,7 +397,7 @@ public final class AggRewriter {
         } catch (ai.koryki.antlr.KorykiaiException e) {
             // what the reader throws for a query it cannot read; anything else is a bug and is
             // not dressed up as a syntax error
-            Refusal r = new Refusal("syntax error: " + firstLine(e.getMessage()));
+            Refusal r = new Refusal(MeasureText.of("syntax.because", firstLine(e)));
             if (e instanceof ai.koryki.antlr.PositionException pe) {
                 r.panic(pe.getLine(), pe.getPos());
             } else if (e instanceof ai.koryki.antlr.RangeException re && re.getRange() != null) {
@@ -404,6 +405,13 @@ public final class AggRewriter {
             }
             throw r;
         }
+    }
+
+    /** What the reader says; the first of its errors where there are several. */
+    private static Message firstLine(ai.koryki.antlr.KorykiaiException e) {
+        return e instanceof ai.koryki.antlr.PanicException p && !p.getPanic().isEmpty()
+                ? p.getPanic().get(0).getText()
+                : e.getText();
     }
 
     public Rewritten rewrite(String kql) {
@@ -434,14 +442,14 @@ public final class AggRewriter {
                 r.from = 0;
                 r.to = Math.max(0, kql.length() - 1);
             }
-            return Rewritten.refused(r.getMessage(), SourceMap.range(kql, r.from, r.to));
+            return Rewritten.refused(r.text, SourceMap.range(kql, r.from, r.to));
         } catch (RuntimeException e) {
             // A bug of the rewriter, not a fault of the query. Reported as a refusal of the whole
             // query, so that the caller answers with a message and not with an exception, and
             // logged, so that it does not stay unseen.
             LOG.log(System.Logger.Level.ERROR, "agg() rewriter failed on: " + kql, e);
             return Rewritten.refused(
-                    "internal error in the rewriter of agg(): " + e,
+                    MeasureText.of("internal", e),
                     SourceMap.range(kql, 0, Math.max(0, kql.length() - 1)));
         }
     }
@@ -509,8 +517,15 @@ public final class AggRewriter {
         int panicFrom = -1;
         int panicTo = -1;
 
+        private final transient Message text;
+
         Refusal(String message) {
-            super(message, null, false, false);
+            this(Message.plain(message));
+        }
+
+        Refusal(Message text) {
+            super(text.toString(), null, false, false);
+            this.text = text;
         }
 
         Refusal panic(int line, int col) {
@@ -777,10 +792,10 @@ public final class AggRewriter {
             KQLParser.QueryContext query = parse(kql);
             focus = query;
             if (query.WITH() != null) {
-                throw new Refusal("a query with its own WITH blocks is not supported yet");
+                throw new Refusal(MeasureText.of("with"));
             }
             if (query.set() == null || query.set().select() == null) {
-                throw new Refusal("a set operation or a bracketed query is not supported yet");
+                throw new Refusal(MeasureText.of("set"));
             }
             select = query.set().select();
             focus = select;
@@ -789,7 +804,7 @@ public final class AggRewriter {
             KQLParser.FetchClauseContext fetch = select.fetchClause();
             focus = fetch != null ? fetch : select;
             if (fetch == null) {
-                throw new Refusal("agg() needs a FETCH clause");
+                throw new Refusal(MeasureText.of("fetch"));
             }
             rollup = fetch.ROLLUP() != null;
             // After the grouping every row differs in its keys, so DISTINCT removes nothing; it
@@ -797,9 +812,7 @@ public final class AggRewriter {
             // like the total row, and DISTINCT would merge the two.
             distinct = fetch.DISTINCT() != null;
             if (distinct && rollup) {
-                throw new Refusal(
-                        "FETCH DISTINCT with ROLLUP is not supported: a total row can equal a group"
-                                + " whose key is NULL");
+                throw new Refusal(MeasureText.of("distinct-rollup"));
             }
 
             // The filter: row predicates go into the layers, predicates on measures become HAVING.
@@ -830,13 +843,13 @@ public final class AggRewriter {
                 if (!aggCalls(e).isEmpty()) {
                     any = true;
                     noteRawAggregate(e);
-                    noFieldsOutsideAgg(e, "a FETCH item that reads a measure also reads a column");
+                    noFieldsOutsideAgg(e, "item.measure");
                     for (var call : aggCalls(e)) {
                         use(call);
                     }
                 } else if (rawAggregate(e)) {
                     noteRawAggregate(e);
-                    noFieldsOutsideAgg(e, "a FETCH item that aggregates also reads a column");
+                    noFieldsOutsideAgg(e, "item.aggregate");
                 } else {
                     keyOf.put(item, keys.size());
                     List<KQLParser.FieldContext> read = new ArrayList<>();
@@ -852,21 +865,21 @@ public final class AggRewriter {
             for (var h : having) {
                 focus = h;
                 noteRawAggregate(h);
-                noFieldsOutsideAgg(h, "a predicate on a measure also reads a column");
+                noFieldsOutsideAgg(h, "item.predicate");
                 for (var call : aggCalls(h)) {
                     use(call);
                 }
             }
             focus = select;
             if (!any || uses.isEmpty()) {
-                throw new Refusal("agg() was not found in a FETCH item or in the FILTER");
+                throw new Refusal(MeasureText.of("not-found"));
             }
             if (select.fetchClause() == null) {
-                throw new Refusal("agg() needs a FETCH clause");
+                throw new Refusal(MeasureText.of("fetch"));
             }
 
             if (rollup && keys.isEmpty()) {
-                throw new Refusal("ROLLUP needs at least one group key");
+                throw new Refusal(MeasureText.of("rollup-key"));
             }
             focus = select;
             prepare();
@@ -884,33 +897,18 @@ public final class AggRewriter {
             direct = !rooted && (shortcuts || correlated) && !rollup && fanOutFree();
             if (!direct && plainAggregate != null) {
                 focus = plainAggregate;
-                throw new Refusal(
-                        "a plain aggregate next to agg() is not supported: '"
-                                + text(plainAggregate)
-                                + "'");
+                throw new Refusal(MeasureText.of("plain-aggregate", text(plainAggregate)));
             }
             if (!direct) {
                 for (Layer l : layers.values()) {
                     if (l.keyless) {
                         focus = l.uses.get(0).call;
-                        throw new Refusal(
-                                "table '"
-                                        + l.table.getName()
-                                        + "' has no primary key, nor a unique key over NOT NULL columns"
-                                        + " that the entity exposes: the rows its measures count have"
-                                        + " no identity, which this query needs (a link that can"
-                                        + " repeat the rows, an optional link, ROLLUP, or"
-                                        + " measures of several tables). Without it only a query"
-                                        + " whose links lead to one row of each table can read"
-                                        + " them");
+                        throw new Refusal(MeasureText.of("no-key", l.table.getName()));
                     }
                 }
             }
             if (correlated && !direct) {
-                throw new Refusal(
-                        "a sub-query that reads an alias of the query around it (correlated) is"
-                                + " supported only where its measures need no layers: one table"
-                                + " with measures, inner links to one row, no ROLLUP");
+                throw new Refusal(MeasureText.of("correlated"));
             }
             return new Rewritten(
                     build(items, keyOf, keys, rows, having), columns, List.of(), null, List.of());
@@ -999,9 +997,9 @@ public final class AggRewriter {
             }
         }
 
-        private void noFieldsOutsideAgg(ParseTree root, String message) {
+        private void noFieldsOutsideAgg(ParseTree root, String key) {
             if (fieldOutsideAgg(root)) {
-                throw new Refusal(message + ": " + text((ParserRuleContext) root));
+                throw new Refusal(MeasureText.of(key, text((ParserRuleContext) root)));
             }
         }
 
@@ -1027,11 +1025,11 @@ public final class AggRewriter {
         private void use(KQLParser.FunctionContext call) {
             focus = call;
             if (call.window() != null) {
-                throw new Refusal("agg() takes no OVER clause");
+                throw new Refusal(MeasureText.of("over"));
             }
             for (ParseTree p = call.getParent(); p != null && p != select; p = p.getParent()) {
                 if (p instanceof KQLParser.SelectContext) {
-                    throw new Refusal("agg() inside a sub-query is not supported yet");
+                    throw new Refusal(MeasureText.of("sub-query"));
                 }
                 if (p instanceof KQLParser.FunctionContext f
                         && !"agg".equals(f.func.getText())
@@ -1040,15 +1038,14 @@ public final class AggRewriter {
                         // aggregate of rows
                         && f.window() == null
                         && isAggregate(f.func.getText())) {
-                    throw new Refusal("agg() inside the aggregate " + f.func.getText() + "()");
+                    throw new Refusal(MeasureText.of("in-aggregate", f.func.getText()));
                 }
             }
             if (call.argument().size() != 1
                     || call.argument(0).expression() == null
                     || call.argument(0).expression().field() == null
                     || call.argument(0).expression().getChildCount() != 1) {
-                throw new Refusal(
-                        "agg() takes one measure, written alias.name: '" + text(call) + "'");
+                throw new Refusal(MeasureText.of("one-measure", text(call)));
             }
             KQLParser.FieldContext field = call.argument(0).expression().field();
             String alias = field.alias.getText();
@@ -1064,25 +1061,21 @@ public final class AggRewriter {
         private Measure lookup(String alias, String name) {
             String entityName = entityOfAlias.get(alias);
             if (entityName == null) {
-                throw new Refusal("agg(" + alias + "." + name + "): unknown alias '" + alias + "'");
+                throw new Refusal(MeasureText.of("alias", alias, name));
             }
             Entity entity =
                     model.getEntity(entityName)
-                            .orElseThrow(() -> new Refusal("unknown entity '" + entityName + "'"));
+                            .orElseThrow(() -> new Refusal(MeasureText.of("entity", entityName)));
             TableIdentifier tableName = Tables.identifier(entity);
             return Measures.find(measures, tableName, name)
                     .orElseThrow(
                             () ->
                                     new Refusal(
-                                            "agg("
-                                                    + alias
-                                                    + "."
-                                                    + name
-                                                    + "): table '"
-                                                    + Tables.text(tableName)
-                                                    + "' has no measure '"
-                                                    + name
-                                                    + "'"));
+                                            MeasureText.of(
+                                                    "no-measure",
+                                                    alias,
+                                                    name,
+                                                    Tables.text(tableName))));
         }
 
         private void register(
@@ -1693,24 +1686,19 @@ public final class AggRewriter {
             String entityName = entityOfAlias.get(f.alias.getText());
             Entity entity =
                     model.getEntity(entityName)
-                            .orElseThrow(() -> new Refusal("unknown entity '" + entityName + "'"));
+                            .orElseThrow(() -> new Refusal(MeasureText.of("entity", entityName)));
             TableIdentifier tableName = Tables.identifier(entity);
             Attribute a =
                     entity.getAttributes().stream()
                             .filter(x -> f.name.getText().equals(x.getName()))
                             .findFirst()
-                            .orElseThrow(
-                                    () ->
-                                            new Refusal(
-                                                    "unknown attribute '"
-                                                            + text(f)
-                                                            + "' as a key"));
+                            .orElseThrow(() -> new Refusal(MeasureText.of("attribute", text(f))));
             String column = a.getColumn() != null ? a.getColumn() : a.getName();
             Column c =
                     table(tableName).getColumns().stream()
                             .filter(x -> column.equals(x.getName()))
                             .findFirst()
-                            .orElseThrow(() -> new Refusal("unknown column of key " + text(f)));
+                            .orElseThrow(() -> new Refusal(MeasureText.of("key-column", text(f))));
             String family = c.getConcept() == null ? null : c.getConcept().getTypeFamily();
             if (family == null) {
                 throw new Refusal("group key " + text(f) + " has no type family for ROLLUP");
@@ -2536,11 +2524,7 @@ public final class AggRewriter {
         private void reservedNames(String text) {
             Matcher m = GENERATED.matcher(text);
             if (m.find()) {
-                Refusal r =
-                        new Refusal(
-                                "the name '"
-                                        + m.group()
-                                        + "' is reserved for the blocks that agg() generates");
+                Refusal r = new Refusal(MeasureText.of("name-reserved", m.group()));
                 r.from = m.start();
                 r.to = m.end() - 1;
                 throw r;
@@ -2988,11 +2972,7 @@ public final class AggRewriter {
             collect(f, KQLParser.FieldContext.class, fields);
             if (fields.stream().anyMatch(x -> alias.equals(x.alias.getText()))) {
                 if (linked) {
-                    throw new Refusal(
-                            "agg() over a column of block '"
-                                    + sel.source().name.getText()
-                                    + "' needs the block as the only source of the select; it is"
-                                    + " linked to other sources");
+                    throw new Refusal(MeasureText.of("block-linked", sel.source().name.getText()));
                 }
                 return block;
             }
@@ -3032,8 +3012,7 @@ public final class AggRewriter {
         String name = block.ID().getText();
         var bset = block.set();
         if (bset.select() == null) {
-            throw new Refusal(
-                    "block '" + name + "' is a set operation: a measure cannot pass through it");
+            throw new Refusal(MeasureText.of("block-set", name));
         }
         KQLParser.SelectContext b = bset.select();
         var fetch = b.fetchClause();
@@ -3041,19 +3020,14 @@ public final class AggRewriter {
                 || fetch.DISTINCT() != null
                 || fetch.ROLLUP() != null
                 || b.limitClause() != null) {
-            throw new Refusal(
-                    "block '"
-                            + name
-                            + "' groups, is distinct or limits its rows: a measure cannot pass"
-                            + " through it");
+            throw new Refusal(MeasureText.of("block-groups", name));
         }
         List<KQLParser.FunctionContext> fns = new ArrayList<>();
         collect(b, KQLParser.FunctionContext.class, fns);
         for (var f : fns) {
             String fn = f.func.getText();
             if ("agg".equals(fn) || isAggregate(fn) || f.window() != null) {
-                throw new Refusal(
-                        "block '" + name + "' aggregates: a measure cannot pass through it");
+                throw new Refusal(MeasureText.of("block-aggregates", name));
             }
         }
         // what each column of the block is
@@ -3083,20 +3057,11 @@ public final class AggRewriter {
                         var expr = columns.get(f.name.getText());
                         if (expr == null) {
                             throw new Refusal(
-                                    "block '"
-                                            + name
-                                            + "' has no column '"
-                                            + f.name.getText()
-                                            + "'");
+                                    MeasureText.of("block-column", name, f.name.getText()));
                         }
                         if (!insideAgg(f, ctx) && holdsMeasure(b, expr)) {
                             throw new Refusal(
-                                    "column '"
-                                            + f.name.getText()
-                                            + "' of block '"
-                                            + name
-                                            + "' is a measure: evaluate it with agg(), it cannot be"
-                                            + " used as a value");
+                                    MeasureText.of("block-measure", f.name.getText(), name));
                         }
                         boolean simple = expr.field() != null && expr.getChildCount() == 1;
                         String repl = simple ? text(expr) : "(" + text(expr) + ")";

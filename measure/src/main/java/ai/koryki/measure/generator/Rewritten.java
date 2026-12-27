@@ -1,5 +1,6 @@
 package ai.koryki.measure.generator;
 
+import ai.koryki.antlr.Message;
 import java.util.List;
 import java.util.Map;
 
@@ -56,10 +57,16 @@ public record Rewritten(
     /**
      * One reason a query was refused, and where in the query the user wrote it.
      *
-     * @param message the reason
+     * @param text the reason
      * @param range the place, in the user's query (stop exclusive, as core's ranges are)
      */
-    public record Problem(String message, ai.koryki.antlr.Range range) {}
+    public record Problem(Message text, ai.koryki.antlr.Range range) {
+
+        /** The reason in English. */
+        public String message() {
+            return text.toString();
+        }
+    }
 
     public Rewritten {
         // in the order of the query's columns: copyOf would shuffle them
@@ -78,7 +85,8 @@ public record Rewritten(
                 kql, Map.of(), List.of(), kql == null ? null : SourceMap.identity(kql), List.of());
     }
 
-    static Rewritten refused(String why, ai.koryki.antlr.Range range) {
-        return new Rewritten(null, Map.of(), List.of(why), null, List.of(new Problem(why, range)));
+    static Rewritten refused(Message why, ai.koryki.antlr.Range range) {
+        return new Rewritten(
+                null, Map.of(), List.of(why.toString()), null, List.of(new Problem(why, range)));
     }
 }
