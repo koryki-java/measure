@@ -14,7 +14,7 @@ import ai.koryki.databases.northwind.duckdb.NorthwindService;
 import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.catalog.MeasureCatalog;
 import ai.koryki.measure.generator.AggRewriter;
 import ai.koryki.measure.generator.FixturesTest;
@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
 class AggRewriterFixturesTest extends FixturesTest {
 
     private AggRewriter rewriter;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -40,7 +40,7 @@ class AggRewriterFixturesTest extends FixturesTest {
         rewriter = rewriter(schema, model, measures(getClass(), NorthwindService.DB, schema));
         engine =
                 EngineBuilder.headers(
-                                NorthwindDuckdb.<ListWithSqlResult<HeaderInfo>>northwind(),
+                                NorthwindDuckdb.<ListWithSqlResult<Headers>>northwind(),
                                 NorthwindService.resolver(),
                                 () -> new SqlQueryRenderer(ZoneId.of("UTC")))
                         .valueFormat(new StableFormat(Locale.ROOT))
@@ -120,7 +120,7 @@ class AggRewriterFixturesTest extends FixturesTest {
     }
 
     @Override
-    protected Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine() {
+    protected Engine<Headers, ListWithSqlResult<Headers>> engine() {
         return engine;
     }
 
@@ -236,12 +236,12 @@ class AggRewriterFixturesTest extends FixturesTest {
         assertEquals(at(3, "agg(o.total_freight)"), map.toOriginal(call, call + 9));
     }
 
-    private ai.koryki.kql.Generator<HeaderInfo> generator() {
+    private ai.koryki.kql.Generator<Headers> generator() {
         Schema schema = CatalogLoader.db(NorthwindService.DB);
         ai.koryki.iql.LinkResolver resolver =
                 NorthwindService.resolver().queryRewriter(new MeasureQueryRewriter(rewriter));
         return new ai.koryki.kql.Generator<>(
-                resolver, new SqlQueryRenderer(ZoneId.of("UTC")), HeaderInfo::new);
+                resolver, new SqlQueryRenderer(ZoneId.of("UTC")), Headers::of);
     }
 
     @Test

@@ -31,7 +31,7 @@ import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.iql.LinkResolver;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.MeasureCatalogLoader;
 import ai.koryki.measure.MeasureCopy;
 import ai.koryki.measure.catalog.FilterDirection;
@@ -91,7 +91,7 @@ class RootedDomainTest {
     private Schema schema;
     private Model model;
     private MeasureCatalog measures;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -104,7 +104,7 @@ class RootedDomainTest {
         Path file = Files.createTempFile("scott-", ".duckdb");
         file.toFile().deleteOnExit();
         var database =
-                new DuckdbDatabase<ListWithSqlResult<HeaderInfo>>(
+                new DuckdbDatabase<ListWithSqlResult<Headers>>(
                         "scottdb",
                         DuckdbDatabase.fromResource(CATALOG + "/scottdb.duckdb", file),
                         ZoneId.of("UTC"));

@@ -14,7 +14,7 @@ import ai.koryki.databases.cases.Fixtures;
 import ai.koryki.databases.cases.ListWithSqlResult;
 import ai.koryki.databases.cases.TestUtil;
 import ai.koryki.kql.Engine;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.MeasureCatalogLoader;
 import ai.koryki.measure.catalog.MeasureCatalog;
 import java.io.IOException;
@@ -78,7 +78,7 @@ public abstract class FixturesTest {
     }
 
     /** An engine over the database the corpus is about. */
-    protected abstract Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine();
+    protected abstract Engine<Headers, ListWithSqlResult<Headers>> engine();
 
     /** The measures of a catalog: the {@code measures.json} beside its {@code db.json}. */
     protected static MeasureCatalog measures(Class<?> from, String catalogPath, Schema schema)
