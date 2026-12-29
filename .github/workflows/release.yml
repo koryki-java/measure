@@ -40,6 +40,32 @@ jobs:
             exit 1
           fi
 
+      # A release must not depend on a SNAPSHOT of core or of the sample databases: Central has none,
+      # so nobody could resolve the published artifact.
+      - name: Check no SNAPSHOT dependency
+        if: github.event_name == 'push' || inputs.target == 'release'
+        run: |
+          if grep -q '^koryki.*SNAPSHOT' gradle/libs.versions.toml; then
+            echo "::error::gradle/libs.versions.toml still pins a SNAPSHOT; release that project first and pin its release"
+            grep -n '^koryki.*SNAPSHOT' gradle/libs.versions.toml
+            exit 1
+          fi
+
+      # The corpora are read at the tag of the version that is pinned, so the same release always
+      # runs against the same queries. A SNAPSHOT or a pre-release has no tag: then main is read,
+      # which only a snapshot can come to (see the check above).
+      - name: Find the refs of the fixture corpora
+        id: corpus
+        run: |
+          for pair in northwind:koryki-northwind-catalog-version tpcds:koryki-tpcds-version scott:koryki-scott-version; do
+            version=$(sed -n "s/^${pair#*:} = \"\(.*\)\"/\1/p" gradle/libs.versions.toml)
+            case "$version" in
+              '') echo "::error::gradle/libs.versions.toml has no ${pair#*:}"; exit 1 ;;
+              *-*) echo "${pair%%:*}=main" >> "$GITHUB_OUTPUT" ;;
+              *) echo "${pair%%:*}=v$version" >> "$GITHUB_OUTPUT" ;;
+            esac
+          done
+
       # gradle-wrapper.jar is the first thing the build runs: check it against Gradle's published
       # checksums, so a jar swapped in a commit cannot run with the signing key in reach.
       - uses: gradle/actions/wrapper-validation@v6
@@ -50,19 +76,21 @@ jobs:
           java-version: 21
 
       # The fixture corpora live in the repositories that own the catalogs; the tests read them from
-      # checkouts (see fixtureRoot in build.gradle). The tag of a release names the commits it was
-      # verified against: check them out at that ref before tagging.
+      # checkouts (see fixtureRoot in build.gradle), at the refs found above.
       - uses: actions/checkout@v7
         with:
           repository: koryki-java/northwind
+          ref: ${{ steps.corpus.outputs.northwind }}
           path: corpus/northwind
       - uses: actions/checkout@v7
         with:
           repository: koryki-java/tpcds
+          ref: ${{ steps.corpus.outputs.tpcds }}
           path: corpus/tpcds
       - uses: actions/checkout@v7
         with:
           repository: koryki-java/scott
+          ref: ${{ steps.corpus.outputs.scott }}
           path: corpus/scott
 
       - name: Test
