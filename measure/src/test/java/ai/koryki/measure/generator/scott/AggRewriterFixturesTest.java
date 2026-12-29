@@ -85,21 +85,10 @@ class AggRewriterFixturesTest extends FixturesTest {
         return new AggRewriter(copy, model, measures);
     }
 
-    private static ai.koryki.catalog.schema.Index index(boolean unique, String where) {
-        var i =
-                new ai.koryki.catalog.schema.Index(
-                        "dept_deptno",
-                        null,
-                        List.of(new ai.koryki.catalog.schema.IndexKey("deptno", null, null)));
-        i.setUnique(unique);
-        i.setWhere(where);
-        return i;
-    }
-
     @Test
-    void aUniqueIndexOfTheOtherTableCountsAsItsKey() {
+    void aUniqueKeyOfTheOtherTableCountsAsItsKey() {
         assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(true, null)))), BY_DEPARTMENT, true);
+                withDeptKey(t -> t.setUniqueKeys(List.of(List.of("deptno")))), BY_DEPARTMENT, true);
     }
 
     @Test
@@ -113,12 +102,22 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void whatIsNoKeyOfAllRowsLeavesTheLayers() {
-        // not known; a plain index; a partial unique index: none proves one row per join
+        // not known; a key of another column; a plain index: none proves one row per join
         assertPlainOrLayered(withDeptKey(t -> {}), BY_DEPARTMENT, false);
         assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(false, null)))), BY_DEPARTMENT, false);
+                withDeptKey(t -> t.setUniqueKeys(List.of(List.of("dname")))), BY_DEPARTMENT, false);
         assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(true, "deptno > 10")))),
+                withDeptKey(
+                        t ->
+                                t.setIndexes(
+                                        List.of(
+                                                new ai.koryki.catalog.schema.Index(
+                                                        "i",
+                                                        "btree",
+                                                        List.of(
+                                                                new ai.koryki.catalog.schema
+                                                                        .IndexKey(
+                                                                        "deptno", null, null)))))),
                 BY_DEPARTMENT,
                 false);
     }
@@ -667,15 +666,8 @@ class AggRewriterFixturesTest extends FixturesTest {
     @Test
     void aUniqueKeyOfColumnsThatAreNotNullIsTheIdentityOfATableWithoutAPrimaryKey() {
         var table = Tables.find(schema, "bonus").orElseThrow();
-        var savedIndexes = table.getIndexes();
-        var unique = new ai.koryki.catalog.schema.Index();
-        unique.setName("bonus_all");
-        unique.setUnique(true);
-        unique.setKeys(
-                table.getColumns().stream()
-                        .map(c -> new ai.koryki.catalog.schema.IndexKey(c.getName(), null, null))
-                        .toList());
-        table.setIndexes(List.of(unique));
+        var saved = table.getUniqueKeys();
+        table.setUniqueKeys(List.of(table.getColumns().stream().map(c -> c.getName()).toList()));
         try {
             withBonusKeyless(
                     () -> {
@@ -693,7 +685,7 @@ class AggRewriterFixturesTest extends FixturesTest {
                                 csv(rw.kql()));
                     });
         } finally {
-            table.setIndexes(savedIndexes);
+            table.setUniqueKeys(saved);
         }
     }
 }
