@@ -89,7 +89,6 @@ public final class MeasureCatalogLoader {
         }
     }
 
-    /** Pretty-printed JSON, without the properties that are null. */
     public static String toJson(MeasureCatalog catalog) {
         return JSON.writerWithDefaultPrettyPrinter().writeValueAsString(catalog);
     }

@@ -10,7 +10,7 @@ import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.iql.LinkResolver;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.generator.AggRewriter;
 import ai.koryki.measure.generator.FixturesTest;
 import java.io.IOException;
@@ -30,7 +30,7 @@ class AggRewriterFixturesTest extends FixturesTest {
     private static final String CATALOG = "/ai/koryki/duckdb/databases/tpcds";
 
     private AggRewriter rewriter;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -39,11 +39,10 @@ class AggRewriterFixturesTest extends FixturesTest {
         Model model = CatalogLoader.model(CATALOG + "/model", locale);
         rewriter = rewriter(schema, model, measures(getClass(), CATALOG, schema));
 
-        // The database is a resource of the jar: a copy of its own for this process.
         Path file = Files.createTempFile("tpcds-", ".duckdb");
         file.toFile().deleteOnExit();
         var database =
-                new DuckdbDatabase<ListWithSqlResult<HeaderInfo>>(
+                new DuckdbDatabase<ListWithSqlResult<Headers>>(
                         "tpcds",
                         DuckdbDatabase.fromResource(CATALOG + "/tpcds.duckdb", file),
                         ZoneId.of("UTC"));
@@ -94,7 +93,7 @@ class AggRewriterFixturesTest extends FixturesTest {
     }
 
     @Override
-    protected Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine() {
+    protected Engine<Headers, ListWithSqlResult<Headers>> engine() {
         return engine;
     }
 }

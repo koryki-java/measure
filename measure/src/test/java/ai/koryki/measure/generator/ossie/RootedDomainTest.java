@@ -31,7 +31,7 @@ import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.iql.LinkResolver;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.MeasureCatalogLoader;
 import ai.koryki.measure.MeasureCopy;
 import ai.koryki.measure.catalog.FilterDirection;
@@ -91,7 +91,7 @@ class RootedDomainTest {
     private Schema schema;
     private Model model;
     private MeasureCatalog measures;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -104,7 +104,7 @@ class RootedDomainTest {
         Path file = Files.createTempFile("scott-", ".duckdb");
         file.toFile().deleteOnExit();
         var database =
-                new DuckdbDatabase<ListWithSqlResult<HeaderInfo>>(
+                new DuckdbDatabase<ListWithSqlResult<Headers>>(
                         "scottdb",
                         DuckdbDatabase.fromResource(CATALOG + "/scottdb.duckdb", file),
                         ZoneId.of("UTC"));
@@ -150,13 +150,11 @@ class RootedDomainTest {
         assertEquals(n, rows(model(FilterDirection.NONE), kql), "model N");
     }
 
-    /** Managers and their pets: the filter on emp reaches the pets only from emp to pet. */
     @Test
     void q1FilterOnEmp() {
         check(Q1, table("3|3"), table("3|3"), table("3|8"), table("3|8"));
     }
 
-    /** Cats and their owners: the filter on pet reaches the employees only from pet to emp. */
     @Test
     void q2FilterOnPet() {
         check(Q2, table("3|4"), table("14|4"), table("3|4"), table("14|4"));
@@ -176,9 +174,6 @@ class RootedDomainTest {
         check(Q3, joined, joined, crossed, crossed);
     }
 
-    /**
-     * Employees by species: 15 over 14 employees where the key is joined, and 14 in each where not.
-     */
     @Test
     void q4EmployeesBySpecies() {
         List<String> joined = table("CAT|3", "DOG|2", "HAMSTER|1", "null|9");
@@ -186,7 +181,6 @@ class RootedDomainTest {
         check(Q4, joined, crossed, joined, crossed);
     }
 
-    /** The default rewriter is not changed: pets first still gives one domain for both measures. */
     @Test
     void theDefaultKeepsTheSharedGraph() {
         String kql =
@@ -229,14 +223,10 @@ class RootedDomainTest {
         }
     }
 
-    // ----- how a direction is named -----
-
-    /** The link of the query need not be named: the direction is the relation's. */
     @Test
     void aDirectionAppliesWhetherOrNotTheQueryNamesTheLink() {
         String unnamed = "FIND emp e, e pet p FILTER e.job = 'MANAGER'" + BOTH_MEASURES;
         assertEquals(table("3|8"), rows(model(FilterDirection.FROM_TO), unnamed));
-        // by the name of the relation, as by that of the link
         AggRewriter byRelation =
                 new AggRewriter(schema, model, measures)
                         .rooted(Map.of("fk_pet_emp", FilterDirection.FROM_TO));
@@ -252,7 +242,6 @@ class RootedDomainTest {
                         IllegalArgumentException.class,
                         () -> base.rooted(Map.of("same_ownr", FilterDirection.FROM_TO)));
         assertTrue(e.getMessage().contains("same_ownr"), e.getMessage());
-        // two names of one relation that disagree
         assertThrows(
                 IllegalArgumentException.class,
                 () ->
@@ -261,8 +250,6 @@ class RootedDomainTest {
                                         "same_owner", FilterDirection.FROM_TO,
                                         "fk_pet_emp", FilterDirection.TO_FROM)));
     }
-
-    // ----- a filter over several tables -----
 
     /** An OR over two tables would lose the rows with no partner on an inner link. */
     @Test
@@ -276,7 +263,6 @@ class RootedDomainTest {
         assertFalse(rw.ok());
         assertTrue(
                 rw.violations().get(0).contains("more than one table"), rw.violations().toString());
-        // one filter for each table is how it is written
         assertTrue(
                 model(FilterDirection.BOTH)
                         .rewrite(
@@ -316,8 +302,6 @@ class RootedDomainTest {
                 rw.violations().toString());
     }
 
-    // ----- the file: domain and relations of the measure catalog -----
-
     private MeasureCatalog rootedCatalog() {
         MeasureCatalog c = MeasureCopy.deepCopy(measures);
         c.setDomain(MeasureDomain.ROOTED);
@@ -325,16 +309,12 @@ class RootedDomainTest {
         return c;
     }
 
-    /** What the catalog says is used by the plain constructor; the variants override it. */
     @Test
     void theCatalogSaysTheDomainAndTheDirections() {
         MeasureCatalog c = rootedCatalog();
         assertEquals(table("3|8"), rows(new AggRewriter(schema, model, c), Q1));
-        // the shared domain, whatever the catalog says: the inner link of the query decides
         assertEquals(table("1|3"), rows(new AggRewriter(schema, model, c).shared(), Q1));
-        // the directions of the caller replace the catalog's
         assertEquals(table("3|3"), rows(new AggRewriter(schema, model, c).rooted(Map.of()), Q1));
-        // a catalog that says nothing is shared
         assertEquals(table("1|3"), rows(new AggRewriter(schema, model, measures), Q1));
     }
 
@@ -358,11 +338,9 @@ class RootedDomainTest {
                         "{\"relations\": [ {\"name\": \"fk_pet_emp\"} ]}",
                         "{\"relations\": [ {\"name\": \"fk_pet_emp\", \"filterDirection\": \"both\"},"
                                 + " {\"name\": \"FK_PET_EMP\", \"filterDirection\": \"none\"} ]}",
-                        // from a table to itself: both ends are emp
                         "{\"relations\": [ {\"name\": \"fk_emp_mgr\", \"filterDirection\": \"from_to\"} ]}")) {
             assertThrows(RuntimeException.class, () -> MeasureCatalogLoader.read(bad, schema), bad);
         }
-        // the same relation with none or both is fine
         MeasureCatalogLoader.read(
                 "{\"relations\": [ {\"name\": \"fk_emp_mgr\", \"filterDirection\": \"none\"} ]}",
                 schema);
@@ -397,7 +375,6 @@ class RootedDomainTest {
         assertFalse(withoutPets.isEmpty(), "some job has no pet: " + rows);
         for (String r : withoutPets) {
             String[] c = r.split("\\|", -1);
-            // count 0, count(col) 0, coalesce(sum) 0, sum NULL
             assertEquals(List.of("0", "0", "0", "null"), List.of(c[2], c[3], c[4], c[5]), r);
         }
         for (String r : rows) {

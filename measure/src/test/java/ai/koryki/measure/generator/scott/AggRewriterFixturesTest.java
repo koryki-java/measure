@@ -11,7 +11,7 @@ import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.iql.LinkResolver;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.generator.AggRewriter;
 import ai.koryki.measure.generator.FixturesTest;
 import java.io.IOException;
@@ -23,15 +23,10 @@ import java.util.Locale;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/**
- * The measures corpus of koryki-java/scott, on the SCOTT database of Apache Ossie's query
- * compliance cases.
- */
 class AggRewriterFixturesTest extends FixturesTest {
 
     private static final String CATALOG = "/ai/koryki/duckdb/databases/scott";
 
-    /** {@code ossie}: the queries that belong to discussions on the Apache Ossie mailing list. */
     @Override
     protected List<String> schemas() {
         return List.of("measures", "ossie");
@@ -41,7 +36,7 @@ class AggRewriterFixturesTest extends FixturesTest {
     private Model model;
     private ai.koryki.measure.catalog.MeasureCatalog measures;
     private AggRewriter rewriter;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -51,11 +46,10 @@ class AggRewriterFixturesTest extends FixturesTest {
         measures = measures(getClass(), CATALOG, schema);
         rewriter = rewriter(schema, model, measures);
 
-        // The database is a resource of the jar: a copy of its own for this process.
         Path file = Files.createTempFile("scott-", ".duckdb");
         file.toFile().deleteOnExit();
         var database =
-                new DuckdbDatabase<ListWithSqlResult<HeaderInfo>>(
+                new DuckdbDatabase<ListWithSqlResult<Headers>>(
                         "scottdb",
                         DuckdbDatabase.fromResource(CATALOG + "/scottdb.duckdb", file),
                         ZoneId.of("UTC"));
@@ -71,7 +65,6 @@ class AggRewriterFixturesTest extends FixturesTest {
     private static final String BY_DEPARTMENT =
             "FIND emp e, e VIA same_department dept d FETCH d.dname dname, agg(e.sum_sal) sumsal";
 
-    /** A catalog whose dept has no primary key, and what it says instead of one. */
     private AggRewriter withDeptKey(
             java.util.function.Consumer<ai.koryki.catalog.schema.Table> key) {
         Schema copy = ai.koryki.catalog.SchemaCopy.deepCopy(schema);
@@ -80,31 +73,40 @@ class AggRewriterFixturesTest extends FixturesTest {
                         .filter(t -> t.getName().equalsIgnoreCase("dept"))
                         .findFirst()
                         .orElseThrow();
-        dept.getColumns().forEach(c -> c.setPkPos(0));
+        dept.setPrimaryKey(null);
         key.accept(dept);
         return new AggRewriter(copy, model, measures);
     }
 
-    private static ai.koryki.catalog.schema.Index index(boolean unique, String where) {
-        var i =
-                new ai.koryki.catalog.schema.Index(
-                        "dept_deptno",
-                        null,
-                        List.of(new ai.koryki.catalog.schema.IndexKey("deptno", null, null)));
-        i.setUnique(unique);
-        i.setWhere(where);
-        return i;
+    @Test
+    void aUniqueKeyOfTheOtherTableCountsAsItsKey() {
+        assertPlainOrLayered(
+                withDeptKey(t -> t.setUniqueKeys(List.of(List.of("deptno")))), BY_DEPARTMENT, true);
     }
 
     @Test
-    void aUniqueIndexOfTheOtherTableCountsAsItsKey() {
-        assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(true, null)))), BY_DEPARTMENT, true);
+    void onlyANameIsReservedNotAWordInAStringOrAComment() {
+        for (String kql :
+                List.of(
+                        "FIND emp e FILTER e.job <> 'aggr' FETCH e.job job, agg(e.sum_sal) s",
+                        "FIND emp e FETCH e.job /* aggu */ job, agg(e.sum_sal) s")) {
+            var rw = rewriter.rewrite(kql);
+            org.junit.jupiter.api.Assertions.assertTrue(rw.ok(), () -> kql + rw.violations());
+        }
+        var name = rewriter.rewrite("FIND emp aggr FETCH aggr.job job, agg(aggr.sum_sal) s");
+        org.junit.jupiter.api.Assertions.assertFalse(name.ok());
+    }
+
+    @Test
+    void aCallIsFoundByItsTokens() {
+        String call = "FIND emp e FETCH e.job job, agg /* the total */ (e.sum_sal) s";
+        org.junit.jupiter.api.Assertions.assertNotEquals(call, rewriter.rewrite(call).kql());
+        String text = "FIND emp e FETCH e.job job, 'agg(' t";
+        org.junit.jupiter.api.Assertions.assertEquals(text, rewriter.rewrite(text).kql());
     }
 
     @Test
     void aWindowedTotalOfAMeasureIsAWindowOverTheGroups() {
-        // the share-of-total follow-up: the windowed sum adds up the groups, not the rows
         String share =
                 "FIND dept d, d emp e FETCH d.dname dname, agg(e.emp_count) employees,"
                         + " agg(e.emp_count) / sum(agg(e.emp_count)) OVER () share";
@@ -113,17 +115,26 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void whatIsNoKeyOfAllRowsLeavesTheLayers() {
-        // not known; a plain index; a partial unique index: none proves one row per join
+        // not known; a key of another column; a plain index: none proves one row per join
         assertPlainOrLayered(withDeptKey(t -> {}), BY_DEPARTMENT, false);
         assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(false, null)))), BY_DEPARTMENT, false);
+                withDeptKey(t -> t.setUniqueKeys(List.of(List.of("dname")))), BY_DEPARTMENT, false);
         assertPlainOrLayered(
-                withDeptKey(t -> t.setIndexes(List.of(index(true, "deptno > 10")))),
+                withDeptKey(
+                        t ->
+                                t.setIndexes(
+                                        List.of(
+                                                new ai.koryki.catalog.schema.Index(
+                                                        "i",
+                                                        "btree",
+                                                        List.of(
+                                                                new ai.koryki.catalog.schema
+                                                                        .IndexKey(
+                                                                        "deptno", null, null)))))),
                 BY_DEPARTMENT,
                 false);
     }
 
-    /** A derived measure (spike): a stored ratio of two measures of two tables. */
     private AggRewriter withDerived(String expression) {
         var copy = ai.koryki.measure.MeasureCopy.deepCopy(measures);
         ai.koryki.measure.Measures.add(
@@ -153,7 +164,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                 "FLOAT", r.typeOf("emp", "sal_per_dept").getTypeFamily().name());
         org.junit.jupiter.api.Assertions.assertEquals(
                 "INTEGER", r.typeOf("emp", "emp_count").getTypeFamily().name());
-        // a declared concept of another kind than the expression
         var bad =
                 new ai.koryki.measure.catalog.Measure(
                         "bad", "agg(emp.sum_sal) / agg(emp.emp_count)");
@@ -176,7 +186,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 none.violations().toString().contains("must read 'dept' too"),
                 none.violations().toString());
-        // through a block that does not read the table: the same, with the way out in the text
         var block =
                 r.rewrite(
                         "WITH a AS (FIND emp e FETCH e.deptno deptno, e.sal_per_dept x)"
@@ -220,12 +229,10 @@ class AggRewriterFixturesTest extends FixturesTest {
     @Test
     void aMeasureCanReadColumnsOfATableItMeetsOnce() {
         AggRewriter r = withJoinMeasure("sum(sal * d.deptno)", "same_department", "dept");
-        // the joined table need not be in the query
         sameRowsAsPlainQuery(
                 r,
                 "FIND emp e FETCH agg(e.sal_x) x",
                 "FIND emp e, e VIA same_department dept d FETCH sum(e.sal * d.deptno) x");
-        // or be, as a dimension
         sameRowsAsPlainQuery(
                 r,
                 "FIND dept d, d VIA same_department emp e FETCH d.dname dname, agg(e.sal_x) x",
@@ -270,7 +277,7 @@ class AggRewriterFixturesTest extends FixturesTest {
     }
 
     @Override
-    protected Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine() {
+    protected Engine<Headers, ListWithSqlResult<Headers>> engine() {
         return engine;
     }
 
@@ -446,13 +453,11 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void aMeasureColumnOfABlockIsNoValueToFilterOn() {
-        // in a later block
         refusedWith(
                 "WITH a AS (FIND emp e FETCH e.deptno deptno, e.sum_sal pay),"
                         + " b AS (FIND a s FILTER s.pay > 3000 FETCH s.deptno deptno, s.pay pay)"
                         + " FIND b u FETCH u.deptno deptno ASC, agg(u.pay) pay",
                 "is a measure");
-        // in the select that evaluates it
         refusedWith(
                 "WITH a AS (FIND emp e FETCH e.deptno deptno, e.sum_sal pay)"
                         + " FIND a u FILTER u.pay > 1 FETCH u.deptno deptno, agg(u.pay) pay",
@@ -510,7 +515,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                 kql,
                 "FIND emp e, e VIA same_department dept d"
                         + " FETCH e.deptno deptno ASC, sum(e.sal * d.deptno) x");
-        // flat() gives the same query: nothing to keep
         org.junit.jupiter.api.Assertions.assertEquals(rw.kql(), r.flat().rewrite(kql).kql());
     }
 
@@ -534,7 +538,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                         + " UNIONALL FIND a v FETCH v.deptno deptno, agg(v.pay) pay";
         var rw = rewriter.rewrite(kql);
         org.junit.jupiter.api.Assertions.assertTrue(rw.ok(), () -> "" + rw.violations());
-        // both expanded, the block gone: not one select kept and the other expanded
         org.junit.jupiter.api.Assertions.assertFalse(rw.kql().contains("WITH"), rw.kql());
         org.junit.jupiter.api.Assertions.assertFalse(rw.kql().contains("FIND a "), rw.kql());
     }
@@ -547,7 +550,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                 "WITH a AS (FIND emp e, e VIA same_department dept d"
                         + " FETCH e.deptno deptno, e.sal_per_dept x)"
                         + " FIND a u FETCH u.deptno deptno ASC, agg(u.x) x",
-                // the measure read directly over the same graph
                 r.rewrite(
                                 "FIND emp e, e VIA same_department dept d"
                                         + " FETCH e.deptno deptno ASC, agg(e.sal_per_dept) x")
@@ -568,7 +570,6 @@ class AggRewriterFixturesTest extends FixturesTest {
             org.junit.jupiter.api.Assertions.assertTrue(
                     lines[i].matches("\"\\d+\", \"\"?"), lines[i]);
         }
-        // the derived measure: its own sum_sal / dept_count with a zero divisor
         AggRewriter r = withDerived("to_double(agg(emp.sum_sal)) / (agg(dept.dept_count) - 1)");
         var d =
                 r.rewrite(
@@ -583,14 +584,12 @@ class AggRewriterFixturesTest extends FixturesTest {
     @Test
     void aMeasureThatJoinsIsWrittenWithoutLayersWhenTheQueryCannotFanOut() {
         AggRewriter r = withJoinMeasure("sum(sal * d.deptno)", "same_department", "dept");
-        // the joined table is a link of the query itself; the rows are those of the layers
         assertPlainOrLayered(r, "FIND emp e FETCH e.job job ASC, agg(e.sal_x) x", true);
         assertPlainOrLayered(
                 r,
                 "FIND emp e, e VIA same_department dept dd FETCH dd.dname dname ASC,"
                         + " agg(e.sal_x) x",
                 true);
-        // a fan-out in the query: the layers
         assertPlainOrLayered(
                 r, "FIND emp e, e VIA same_owner pet p FETCH e.job job ASC, agg(e.sal_x) x", false);
         var rw = r.rewrite("FIND emp e FETCH e.job job ASC, agg(e.sal_x) x");
@@ -615,15 +614,13 @@ class AggRewriterFixturesTest extends FixturesTest {
      * a table with no key, as the database has it. Restored afterwards: the schema is shared.
      */
     private void withBonusKeyless(Runnable test) {
-        var columns = Tables.find(schema, "bonus").orElseThrow().getColumns();
-        List<Integer> saved = columns.stream().map(c -> c.getPkPos()).toList();
-        columns.forEach(c -> c.setPkPos(0));
+        var bonus = Tables.find(schema, "bonus").orElseThrow();
+        List<String> saved = bonus.getPrimaryKey();
+        bonus.setPrimaryKey(null);
         try {
             test.run();
         } finally {
-            for (int i = 0; i < columns.size(); i++) {
-                columns.get(i).setPkPos(saved.get(i));
-            }
+            bonus.setPrimaryKey(saved);
         }
     }
 
@@ -669,20 +666,12 @@ class AggRewriterFixturesTest extends FixturesTest {
     @Test
     void aUniqueKeyOfColumnsThatAreNotNullIsTheIdentityOfATableWithoutAPrimaryKey() {
         var table = Tables.find(schema, "bonus").orElseThrow();
-        var savedIndexes = table.getIndexes();
-        var unique = new ai.koryki.catalog.schema.Index();
-        unique.setName("bonus_all");
-        unique.setUnique(true);
-        unique.setKeys(
-                table.getColumns().stream()
-                        .map(c -> new ai.koryki.catalog.schema.IndexKey(c.getName(), null, null))
-                        .toList());
-        table.setIndexes(List.of(unique));
+        var saved = table.getUniqueKeys();
+        table.setUniqueKeys(List.of(table.getColumns().stream().map(c -> c.getName()).toList()));
         try {
             withBonusKeyless(
                     () -> {
                         AggRewriter r = withBonusMeasure();
-                        // ROLLUP needs the layers, and the layers have an identity now
                         var rw =
                                 r.rewrite(
                                         "FIND bonus b FETCH b.job job, agg(b.bonus_sal) s ROLLUP");
@@ -695,7 +684,7 @@ class AggRewriterFixturesTest extends FixturesTest {
                                 csv(rw.kql()));
                     });
         } finally {
-            table.setIndexes(savedIndexes);
+            table.setUniqueKeys(saved);
         }
     }
 }

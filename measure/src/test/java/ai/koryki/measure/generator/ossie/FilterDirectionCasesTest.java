@@ -32,13 +32,6 @@ import org.junit.jupiter.api.Test;
  * The queries Julian Hyde ran against four models of {@code filter_direction} on the Ossie mailing
  * list (2026-11-28), on the EMP and PET tables, as KQL: the rows of the {@code csv} golden against
  * the tables of the thread.
- *
- * <p>The models: B (both), E (emp to pet), P (pet to emp), N (none). A model is a way to write the
- * join in KQL: which side is written first, whether the link is optional ({@code +}), inner, or a
- * {@code CROSS}. The queries are {@code fd_*.kql} of the schema {@code ossie} of the corpus.
- *
- * <p>The tests named {@code q1..q4} are what is equal. {@link #whereTheyDiffer} pins what is not,
- * so a change of either side shows up here.
  */
 class FilterDirectionCasesTest {
 

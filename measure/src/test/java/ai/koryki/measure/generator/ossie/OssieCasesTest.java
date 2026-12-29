@@ -39,29 +39,9 @@ import org.junit.jupiter.api.Test;
  * apache/ossie ({@code -Dossie.root}, the checkout itself or its {@code compliance/query}
  * directory). Rows are compared as a multiset: the order of a result is in the query, not in the
  * CSV.
- *
- * <p>A case of Ossie's suite is a script, {@code compliance/query/<case>.ost}, with one or more
- * {@code executeExpand(...)} commands. After each comes the SQL the view expander wrote, up to the
- * closing mark of the expansion, and then the expected result as a table:
- *
- * <pre>
- * +--------+---------+
- * | deptno | sum_sal |
- * +--------+---------+
- * |     10 | 7450.00 |
- * +--------+---------+
- * </pre>
- *
- * <p>The corpus names the first query of a case {@code <case>}, the second {@code <case>_a}, the
- * third {@code <case>_b}, as Ossie labels them (B8, B8a, B8b). A query of a script with no
- * translation, and a translation with no query in Ossie's script, are failures, not skips: the
- * suite is checked for completeness as well as for rows.
- *
- * <p>Writes {@code build/ossie-status.md}, one line per query of Ossie's suite.
  */
 class OssieCasesTest {
 
-    /** What ends the expansion in a script: the SQL the view expander wrote is above it. */
     private static final String RESULT_MARK = "|_}";
 
     @Test
@@ -129,9 +109,6 @@ class OssieCasesTest {
         assertEquals(List.of(), failures, "queries that differ from Ossie's expected results");
     }
 
-    /**
-     * The directory with the {@code .ost} scripts: {@code compliance/query}, or the path itself.
-     */
     private static Path cases(Path ossie) {
         Path query = ossie.resolve("compliance/query");
         return Files.isDirectory(query) ? query : ossie;
@@ -151,9 +128,7 @@ class OssieCasesTest {
         return results;
     }
 
-    /** The rows of the first ASCII table of {@code text}, the header row left out. */
     private static List<List<String>> table(String text) {
-        // the first line is the rest of the mark's own line
         List<String> lines = text.lines().skip(1).toList();
         List<Integer> borders = new ArrayList<>();
         for (int i = 0; i < lines.size() && borders.size() < 3; i++) {

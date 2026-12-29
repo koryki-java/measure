@@ -22,17 +22,14 @@ public record OutputColumn(List<String> measures, String shown) {
         measures = List.copyOf(measures);
     }
 
-    /** A column that is exactly one measure. */
     public static OutputColumn measure(String tableDotMeasure) {
         return new OutputColumn(List.of(tableDotMeasure), null);
     }
 
-    /** Whether the column is the value of one measure, not computed from measures. */
     public boolean isMeasure() {
         return shown == null;
     }
 
-    /** The measure of a column that is exactly one: {@code table.measure}; else {@code null}. */
     public String measure() {
         return isMeasure() ? measures.get(0) : null;
     }

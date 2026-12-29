@@ -14,7 +14,7 @@ import ai.koryki.databases.cases.Fixtures;
 import ai.koryki.databases.cases.ListWithSqlResult;
 import ai.koryki.databases.cases.TestUtil;
 import ai.koryki.kql.Engine;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.MeasureCatalogLoader;
 import ai.koryki.measure.catalog.MeasureCatalog;
 import java.io.IOException;
@@ -46,14 +46,10 @@ import org.junit.jupiter.params.provider.MethodSource;
  * The rewritten query is an ordinary KQL query: it is run, and its result and SQL are checked, by
  * core's {@link TestUtil}, so the goldens have the shape every other schema has. Goldens are
  * written only with {@code -Dfixtures.write=true}.
- *
- * <p>A subclass says which catalog, measures and database the corpus is about. Which corpus is read
- * is the {@code test.root} of the Gradle task that runs it.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class FixturesTest {
 
-    /** The schema of the corpus's measures queries; {@link #schemas()} may name more. */
     private static final String SCHEMA = "measures";
 
     /**
@@ -65,7 +61,6 @@ public abstract class FixturesTest {
         return List.of(SCHEMA);
     }
 
-    /** The rewriter for the catalog the corpus is about. */
     protected abstract AggRewriter rewriter();
 
     /**
@@ -77,10 +72,8 @@ public abstract class FixturesTest {
         return rewriter();
     }
 
-    /** An engine over the database the corpus is about. */
-    protected abstract Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine();
+    protected abstract Engine<Headers, ListWithSqlResult<Headers>> engine();
 
-    /** The measures of a catalog: the {@code measures.json} beside its {@code db.json}. */
     protected static MeasureCatalog measures(Class<?> from, String catalogPath, Schema schema)
             throws IOException {
         try (InputStream in = from.getResourceAsStream(catalogPath + "/measures.json")) {
@@ -108,7 +101,6 @@ public abstract class FixturesTest {
         return all.stream();
     }
 
-    /** The schema a query file belongs to: the directory below {@code queries/kql} it is in. */
     private static String schemaOf(Path file) {
         Path kql = Fixtures.queries(SCHEMA).getParent();
         return kql.relativize(file).getName(0).toString();
@@ -170,7 +162,6 @@ public abstract class FixturesTest {
                     Fixtures.expected("duckdb", schema).resolve("flatsql").resolve(name + ".sql"));
         }
 
-        // The rewritten query is a query like any other: result, types and SQL are core's goldens.
         TestUtil.test(
                 rewritten,
                 ".kql",
@@ -195,7 +186,6 @@ public abstract class FixturesTest {
         assertPlainOrLayered(rewriter(), kql, plain);
     }
 
-    /** The same, with a rewriter over another catalog than the corpus's own. */
     protected final void assertPlainOrLayered(AggRewriter rewriter, String kql, boolean plain) {
         Rewritten r = rewriter.rewrite(kql);
         assertTrue(r.ok(), () -> kql + " was refused: " + r.violations());
@@ -211,14 +201,13 @@ public abstract class FixturesTest {
         Rewritten general = rewriter.layered().rewrite(kql);
         assertTrue(general.ok(), name);
         if (general.kql().equals(shortcut)) {
-            return; // no shortcut was taken
+            return;
         }
         String a = rows(shortcut, name);
         String b = rows(general.kql(), name);
         assertEquals(b, a, name + ": the plain form and the layers differ");
     }
 
-    /** Two queries that must give the same rows; the first is written in the plain form. */
     protected final void assertPlainWithTheRowsOf(String expected, String kql) {
         Rewritten r = rewriter().rewrite(kql);
         assertTrue(r.ok(), () -> kql + " was refused: " + r.violations());

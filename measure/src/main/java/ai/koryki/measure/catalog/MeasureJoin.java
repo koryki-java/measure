@@ -44,7 +44,6 @@ public class MeasureJoin {
         this.from = from;
     }
 
-    /** The name the expression of the measure uses for the joined table. */
     public String getAlias() {
         return alias;
     }
@@ -53,7 +52,6 @@ public class MeasureJoin {
         this.alias = alias;
     }
 
-    /** The entity of the model that is joined. */
     public String getEntity() {
         return entity;
     }
@@ -62,7 +60,6 @@ public class MeasureJoin {
         this.entity = entity;
     }
 
-    /** The link of the model, from the entity of the measure's table, that leads to it. */
     public String getVia() {
         return via;
     }

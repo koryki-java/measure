@@ -21,7 +21,6 @@ import ai.koryki.measure.catalog.Measure;
 import ai.koryki.measure.catalog.MeasureCatalog;
 import ai.koryki.measure.catalog.TableMeasures;
 
-/** Copies of the measure classes, kept off the classes as core keeps its own. */
 public final class MeasureCopy {
 
     private MeasureCopy() {}

@@ -20,11 +20,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
-/**
- * The rows a measure is evaluated over in a query that reads several.
- *
- * <p>In JSON the lower-case name; any case is read. A catalog that says nothing is {@link #SHARED}.
- */
+/** The rows a measure is evaluated over in a query that reads several. */
 public enum MeasureDomain {
     /**
      * The source graph of the query, as written, for every measure: the links the author wrote, and

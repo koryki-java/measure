@@ -31,7 +31,7 @@ import ai.koryki.duckdb.SqlQueryRenderer;
 import ai.koryki.iql.LinkResolver;
 import ai.koryki.kql.Engine;
 import ai.koryki.kql.EngineBuilder;
-import ai.koryki.kql.HeaderInfo;
+import ai.koryki.kql.Headers;
 import ai.koryki.measure.MeasureCatalogLoader;
 import ai.koryki.measure.generator.AggRewriter;
 import ai.koryki.measure.generator.Rewritten;
@@ -90,7 +90,7 @@ class OwnTableTest {
 
     private AggRewriter rewriter;
     private AggRewriter shared;
-    private Engine<HeaderInfo, ListWithSqlResult<HeaderInfo>> engine;
+    private Engine<Headers, ListWithSqlResult<Headers>> engine;
 
     @BeforeAll
     void setup() throws IOException {
@@ -102,7 +102,7 @@ class OwnTableTest {
         file.toFile().deleteOnExit();
         engine =
                 EngineBuilder.headers(
-                                new DuckdbDatabase<ListWithSqlResult<HeaderInfo>>(
+                                new DuckdbDatabase<ListWithSqlResult<Headers>>(
                                         "tpcds",
                                         DuckdbDatabase.fromResource(
                                                 CATALOG + "/tpcds.duckdb", file),
@@ -130,7 +130,6 @@ class OwnTableTest {
         return rows;
     }
 
-    /** Column {@code c} of a result, beside the first. */
     private static List<List<String>> with(List<List<String>> rows, int c) {
         return rows.stream().map(r -> List.of(r.get(0), r.get(c))).toList();
     }
@@ -249,7 +248,6 @@ class OwnTableTest {
 
     @Test
     void theSameTableTwiceIsReadTwice() {
-        // two years side by side, not only the products sold in both
         String kql =
                 "FIND item i, i VIA same_item store_sales a, a VIA same_sold_date date_dim d,"
                         + " i VIA same_item store_sales b, b VIA same_sold_date date_dim e"

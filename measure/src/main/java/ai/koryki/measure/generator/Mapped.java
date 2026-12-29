@@ -14,7 +14,6 @@ import java.util.List;
  */
 final class Mapped {
 
-    /** Marks the start of a run of text whose origin is given; see {@link #mark}. */
     static final char OPEN = '';
 
     static final char HEAD_END = '';
@@ -34,7 +33,6 @@ final class Mapped {
         return text.length();
     }
 
-    /** Text copied from the original at {@code base}: each character stands for itself. */
     static Mapped identity(String text, int base) {
         int[] f = new int[text.length()];
         for (int i = 0; i < f.length; i++) {
@@ -43,7 +41,6 @@ final class Mapped {
         return new Mapped(text, f, f.clone());
     }
 
-    /** Generated text: every character stands for the span {@code from..to}. */
     static Mapped generated(String text, int from, int to) {
         int[] f = new int[text.length()];
         int[] t = new int[text.length()];
@@ -81,7 +78,6 @@ final class Mapped {
         return concat(List.of(parts));
     }
 
-    /** The span of the original that the characters {@code a..b} (inclusive) stand for. */
     int[] span(int a, int b) {
         int lo = Integer.MAX_VALUE;
         int hi = Integer.MIN_VALUE;
