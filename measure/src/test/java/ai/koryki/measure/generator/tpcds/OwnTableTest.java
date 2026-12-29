@@ -130,7 +130,6 @@ class OwnTableTest {
         return rows;
     }
 
-    /** Column {@code c} of a result, beside the first. */
     private static List<List<String>> with(List<List<String>> rows, int c) {
         return rows.stream().map(r -> List.of(r.get(0), r.get(c))).toList();
     }
@@ -249,7 +248,6 @@ class OwnTableTest {
 
     @Test
     void theSameTableTwiceIsReadTwice() {
-        // two years side by side, not only the products sold in both
         String kql =
                 "FIND item i, i VIA same_item store_sales a, a VIA same_sold_date date_dim d,"
                         + " i VIA same_item store_sales b, b VIA same_sold_date date_dim e"

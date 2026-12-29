@@ -19,10 +19,6 @@ package ai.koryki.measure.catalog;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * The measures of one table: the table's name, its own qualifier as {@code Table.qualifier} says it
- * (absent for a table with none), and the measures. Plain data.
- */
 public class TableMeasures {
 
     private String table;

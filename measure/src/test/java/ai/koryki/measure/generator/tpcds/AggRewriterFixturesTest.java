@@ -39,7 +39,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         Model model = CatalogLoader.model(CATALOG + "/model", locale);
         rewriter = rewriter(schema, model, measures(getClass(), CATALOG, schema));
 
-        // The database is a resource of the jar: a copy of its own for this process.
         Path file = Files.createTempFile("tpcds-", ".duckdb");
         file.toFile().deleteOnExit();
         var database =

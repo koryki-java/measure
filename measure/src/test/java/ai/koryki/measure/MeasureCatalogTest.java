@@ -35,7 +35,6 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Measures are read beside a schema, checked against it, copied and written back. */
 class MeasureCatalogTest {
 
     private static final Schema SCHEMA =
@@ -132,7 +131,6 @@ class MeasureCatalogTest {
                                         + second.formatted("z")
                                         + "] }")
                         .contains("not an earlier join"));
-        // the chain in order loads, and reads back
         MeasureCatalog catalog =
                 read(
                         "{ \"name\": \"n\", \"expression\": \"sum(y.v)\", \"joins\": ["
@@ -189,7 +187,6 @@ class MeasureCatalogTest {
                         Measures.add(new MeasureCatalog(), "orders", new Measure("n", "count(*)")));
 
         assertTrue(!json.contains("empty"), json);
-        // and what is written is read back
         assertEquals(1, Measures.of(MeasureCatalogLoader.read(json, SCHEMA), "orders").size());
     }
 
@@ -276,7 +273,6 @@ class MeasureCatalogTest {
 
     @Test
     void anInlineConceptIsCheckedLikeThatOfAColumn() {
-        // a STRUCT with an entry that refers to nothing: refused where the measures are read
         assertTrue(
                 refused(
                                 "{ \"name\": \"m\", \"expression\": \"count(*)\", \"concept\": {"
@@ -302,7 +298,6 @@ class MeasureCatalogTest {
 
     @Test
     void aTableWithoutAPrimaryKeyIsNotRefusedHere() {
-        // the identity of the rows is for whoever evaluates the measure to ask for
         MeasureCatalog catalog =
                 MeasureCatalogLoader.read(
                         "{ \"tables\": { \"notes\": [ { \"name\": \"n\", \"expression\":"
@@ -339,7 +334,6 @@ class MeasureCatalogTest {
         assertTrue(Measures.find(catalog, plain, "n").isPresent());
         assertTrue(Measures.find(catalog, plain, "m").isEmpty());
         assertTrue(Measures.find(catalog, archive, "m").isPresent());
-        // by name alone is the table without a qualifier
         assertTrue(Measures.find(catalog, "orders", "n").isPresent());
     }
 
@@ -358,7 +352,6 @@ class MeasureCatalogTest {
                                 new TableIdentifier(java.util.List.of("archive"), "orders"),
                                 "m")
                         .isPresent());
-        // a copy keeps the qualifier
         assertEquals(
                 java.util.List.of("archive"),
                 MeasureCopy.deepCopy(again).getTables().get(1).getQualifier());

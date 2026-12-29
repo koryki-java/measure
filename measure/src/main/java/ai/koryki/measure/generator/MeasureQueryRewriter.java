@@ -15,13 +15,9 @@ import java.util.function.Function;
  * resolver.queryRewriter(new MeasureQueryRewriter(rewriter))}) and every way into the transpiler
  * reads {@code agg(alias.measure)}, with the ranges of violations and exceptions in the query that
  * was asked.
- *
- * <p>A query the rewriter refuses raises a {@link ValidateException} whose violations carry the
- * range of their cause in the user's query.
  */
 public final class MeasureQueryRewriter implements QueryRewriter {
 
-    /** The category of a violation that is the rewriter's refusal. */
     public static final String CATEGORY = "measure";
 
     private final AggRewriter rewriter;

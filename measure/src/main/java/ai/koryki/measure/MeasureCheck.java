@@ -55,9 +55,6 @@ public final class MeasureCheck {
 
     private MeasureCheck() {}
 
-    /**
-     * @throws IllegalArgumentException for the first mistake, naming the table and the measure
-     */
     public static void check(Schema schema, MeasureCatalog catalog) {
         directions(schema, catalog);
         Set<TableIdentifier> listed = new HashSet<>();

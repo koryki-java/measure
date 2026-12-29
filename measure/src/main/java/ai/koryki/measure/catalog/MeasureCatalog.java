@@ -23,29 +23,6 @@ import java.util.List;
  * The measures of a catalog, by the table they belong to. Kept beside the catalog ({@code
  * db.json}), not in it, so that they are not tied to the classes of core ({@code Table} is not
  * extended), survive a catalog that is written again, and change without a release of core.
- *
- * <p>In JSON, one entry per table, the qualifier only for a table that has one of its own:
- *
- * <pre>
- * { "tables": [
- *     { "table": "orders", "measures": [ { "name": "revenue", "expression": "sum(amount)" } ] },
- *     { "table": "orders", "qualifier": ["archive"], "measures": [ ... ] } ] }
- * </pre>
- *
- * <p>Beside the tables a catalog may say how measures are evaluated: {@code "domain": "rooted"}
- * and, for the relations of the schema, the direction a filter travels along them:
- *
- * <pre>
- * { "domain": "rooted",
- *   "relations": [ { "name": "fk_pet_emp", "filterDirection": "from_to" } ],
- *   "tables": [ ... ] }
- * </pre>
- *
- * <p>The older form, an object from table name to measures, is still read (see {@code
- * MeasureCatalogLoader}) and never written.
- *
- * <p>Plain data, like the classes of {@code ai.koryki.catalog.schema}: no logic. Reading, writing,
- * copying, checking against a schema and looking measures up are in {@code ai.koryki.measure}.
  */
 public class MeasureCatalog {
 

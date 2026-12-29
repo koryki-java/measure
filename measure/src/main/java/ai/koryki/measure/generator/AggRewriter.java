@@ -39,38 +39,11 @@ import org.antlr.v4.runtime.tree.ParseTree;
  * Rewrites a KQL query that reads measures with {@code agg(alias.measure)} into KQL without {@code
  * agg}: KQL in, KQL out, no dialect involved. Each measure counts each row of its table once per
  * group, however the query joins or filters.
- *
- * <p>The shape, per table alias that has a measure in the query (see {@code docs/REWRITE.md}):
- *
- * <ol>
- *   <li>a <em>distinct layer</em>: the original {@code FIND} tree and its row filters, with {@code
- *       FETCH DISTINCT} of the row identity, the group keys and the columns the measures read;
- *   <li>an <em>aggregate block</em>: the measure expressions over that layer, grouped by the keys;
- *   <li>a <em>union block</em> that pads the aggregate blocks with typed NULLs and joins them;
- *   <li>the outer query: the keys, and {@code max} of every measure column.
- * </ol>
- *
- * <p>Supported now: each {@code SELECT} that reads a measure (also in a {@code WITH} block, a
- * scalar sub-query or a branch of a set operation, see {@code Driver}), with inner and optional
- * ({@code +}) links, group keys as plain expressions, {@code agg} in {@code FETCH} (also inside
- * scalar expressions) and in top-level {@code AND} conjuncts of {@code FILTER} (those become {@code
- * HAVING}), sort and limit. Anything else is refused with a violation that says why; the query is
- * never guessed at.
- *
- * <p>With an optional link a layer holds NULL-padded rows (their identity is NULL). They add
- * nothing to a measure: {@code sum}, {@code avg} and {@code count(x)} skip the NULLs, and {@code
- * count()} is written as the count of the identity. A group whose rows are all padded stays, with
- * the empty-input value of each measure (0 for a count, NULL for the others).
- *
- * <p>The measure expression comes from a file and is not trusted. It is parsed as an expression of
- * its own and only its bare column names are replaced; its text is never pasted into the query
- * unparsed.
  */
 public final class AggRewriter {
 
     private static final System.Logger LOG = System.getLogger(AggRewriter.class.getName());
 
-    /** The names of the blocks the rewriter generates, with the prefix of a later select. */
     private static final Pattern GENERATED =
             Pattern.compile("(?:q[0-9]+)?agg(?:[dm][0-9]+(?:s[0-9]+)?|u|r)");
 
@@ -88,18 +61,12 @@ public final class AggRewriter {
     // domain: this is that evaluation, so a filter flows from the one side to the many where the
     // catalog gives no direction, and what would repeat a total in every group is refused.
     private final boolean apart;
-    // the direction a filter travels along a link or relation, by lower-case name; rooted() only
     private final Map<String, FilterDirection> directions;
 
-    /** With koryki's standard function catalog: what is an aggregate is decided there. */
     public AggRewriter(Schema schema, Model model, MeasureCatalog measures) {
         this(schema, model, measures, StandardFunctions.canonical());
     }
 
-    /**
-     * @param functions the function catalog that says which functions are aggregates; pass the one
-     *     of the dialect in use if it differs from the standard one
-     */
     public AggRewriter(
             Schema schema, Model model, MeasureCatalog measures, FunctionCatalog functions) {
         this(
@@ -114,7 +81,6 @@ public final class AggRewriter {
                 catalogDirections(measures));
     }
 
-    /** The directions of the catalog, by lower-case name of the relation. */
     private static Map<String, FilterDirection> catalogDirections(MeasureCatalog measures) {
         Map<String, FilterDirection> out = new java.util.HashMap<>();
         if (measures != null) {
@@ -177,10 +143,6 @@ public final class AggRewriter {
      * partner is treated is not taken from them (a {@code +} or its absence): the directions say
      * it. A query with a {@code FULL} or {@code CROSS} link, a link with columns written out, or a
      * correlated sub-query is refused. The plain form is not used: every query gets layers.
-     *
-     * @param byName the direction of a filter along a relation, by the name of the relation or of
-     *     the link that follows it; one that is not in it is {@link FilterDirection#BOTH}. It
-     *     replaces what the catalog says.
      */
     public AggRewriter rooted(Map<String, FilterDirection> byName) {
         return new AggRewriter(
@@ -195,7 +157,6 @@ public final class AggRewriter {
                 resolve(schema, model, byName));
     }
 
-    /** This rewriter for a select whose measures are evaluated apart, see {@code apart}. */
     private AggRewriter ownTables() {
         return new AggRewriter(
                 schema, model, measures, functions, false, keepBlocks, true, true, directions);
@@ -301,7 +262,6 @@ public final class AggRewriter {
         List<String> entities = new ArrayList<>(List.of(entity));
         List<Token> read = tokens(m.getExpression());
         for (int i = 0; i + 3 < read.size(); i++) {
-            // agg(entity.measure
             if (isAggCall(read, i)
                     && read.get(i + 2).getType() == KQLLexer.ID
                     && read.get(i + 3).getType() == KQLLexer.DOT
@@ -360,7 +320,6 @@ public final class AggRewriter {
                 && tokens.get(i + 1).getType() == KQLLexer.LEFT_PAREN;
     }
 
-    /** Whether the text calls agg(); also said of a text that does not parse. */
     private static boolean callsAgg(String text) {
         List<Token> tokens = tokens(text);
         return java.util.stream.IntStream.range(0, tokens.size())
@@ -434,7 +393,6 @@ public final class AggRewriter {
         }
     }
 
-    /** What the reader says; the first of its errors where there are several. */
     private static Message firstLine(ai.koryki.antlr.KorykiaiException e) {
         return e instanceof ai.koryki.antlr.PanicException p && !p.getPanic().isEmpty()
                 ? p.getPanic().get(0).getText()
@@ -517,15 +475,10 @@ public final class AggRewriter {
                 }
             }
         } catch (Refusal r) {
-            // reported with its position by the rewrite itself
         }
         return -1;
     }
 
-    /**
-     * Whether the catalog knows the function as an aggregate (kind AGGREGATE, not a window
-     * function).
-     */
     private boolean isAggregate(String name) {
         for (FunctionDefinition d : functions.overloads(name)) {
             if (d.getKind() == FunctionKind.AGGREGATE) {
@@ -565,7 +518,6 @@ public final class AggRewriter {
             return from >= 0;
         }
 
-        /** Where it is, in the user's query: the span of {@code ctx} of the input {@code in}. */
         void locate(ParserRuleContext ctx, Mapped in) {
             if (located()) {
                 return;
@@ -586,17 +538,14 @@ public final class AggRewriter {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-
-    /** One table alias of the query that has measures: its layer and aggregate block. */
     private static final class Layer {
         final int n;
         final String alias;
         final Entity entity;
         final Table table;
-        final List<String> identity = new ArrayList<>(); // attribute names
+        final List<String> identity = new ArrayList<>();
         boolean keyless; // the table has no primary key: no identity, so no layers
-        final Map<String, String> args = new LinkedHashMap<>(); // attribute -> cN
+        final Map<String, String> args = new LinkedHashMap<>();
         final List<Use> uses = new ArrayList<>();
         // the tables its measures read besides their own, by "via entity": see MeasureJoin
         final Map<String, Joined> joined = new LinkedHashMap<>();
@@ -613,19 +562,16 @@ public final class AggRewriter {
         }
     }
 
-    /** A table joined into a layer for a measure: the alias it has there, and its entity. */
     private record Joined(String alias, Entity entity, Table table, String via, String from) {}
 
-    /** One measure read through one alias, and its output column {@code vN}. */
     private static final class Use {
         final Layer layer;
         final Measure measure;
         final int n;
         String expression; // over the layer: bare names replaced by x.cN
         String direct; // over the table's own alias: bare names replaced by alias.attribute
-        // the joined tables of the measure, by the alias its expression gives them
         final Map<String, Joined> joins = new LinkedHashMap<>();
-        KQLParser.FunctionContext call; // the first agg(...) that reads it, for the source map
+        KQLParser.FunctionContext call;
 
         Use(Layer layer, Measure measure, int n) {
             this.layer = layer;
@@ -638,7 +584,6 @@ public final class AggRewriter {
         }
     }
 
-    /** A derived measure in one query: its expression, and the uses of the measures it reads. */
     private record Derived(
             Measure measure,
             KQLParser.ExpressionContext expression,
@@ -660,9 +605,7 @@ public final class AggRewriter {
         private final Map<String, OutputColumn> columns = new LinkedHashMap<>();
         // An optional link (+) in the source graph: a layer then holds NULL-padded rows.
         private boolean outer;
-        // FETCH ROLLUP: one evaluation per grouping set, the keys dropped from the right.
         private boolean rollup;
-        // FETCH DISTINCT, passed on to the query that reads the blocks
         private boolean distinct;
         // the query needs no layers: see fanOutFree()
         private boolean direct;
@@ -675,15 +618,12 @@ public final class AggRewriter {
         private boolean constantKey;
         private final List<KQLParser.FieldContext> keyFields = new ArrayList<>();
         private final List<KQLParser.ExpressionContext> keyExprs = new ArrayList<>();
-        // the row conjuncts of the FILTER, in the order of the texts passed to build()
         private final List<KQLParser.Logical_expressionContext> rowParts = new ArrayList<>();
 
         // what each measure layer leaves out of the filter, in the rooted domain
         private final Map<Layer, List<String>> notApplied = new LinkedHashMap<>();
 
-        // the names of its blocks, so that several selects of one query do not clash
         private final String prefix;
-        // what it produced: the blocks, and the query that reads them
         private List<String> blocks;
         private String finalQuery;
 
@@ -700,9 +640,6 @@ public final class AggRewriter {
          * restrict the other. Where the rows of one belong to a row of the other (a sale and its
          * store, a return and its sale), or both to the rows of a third (the store and the customer
          * of a sale), the link says which rows are meant, and the select keeps the shared domain.
-         *
-         * <p>What the links do not say (no key, a range, a table linked to itself) counts as
-         * belonging together: then nothing changes.
          */
         boolean apart() {
             List<String> homes = layers.values().stream().map(l -> l.alias).distinct().toList();
@@ -720,7 +657,7 @@ public final class AggRewriter {
                 }
                 return true;
             } catch (Refusal r) {
-                return false; // a link rooted() does not take
+                return false;
             } finally {
                 focus = before;
             }
@@ -745,7 +682,6 @@ public final class AggRewriter {
             return third;
         }
 
-        /** The links of the query between two of its sources; none where they are not linked. */
         private List<Edge> way(String a, String b) {
             Map<String, List<Edge>> ways = new LinkedHashMap<>();
             ways.put(a, List.of());
@@ -842,7 +778,6 @@ public final class AggRewriter {
                 throw new Refusal(MeasureText.of("distinct-rollup"));
             }
 
-            // The filter: row predicates go into the layers, predicates on measures become HAVING.
             List<String> rows = new ArrayList<>();
             List<KQLParser.Logical_expressionContext> having = new ArrayList<>();
             if (select.filterClause() != null) {
@@ -859,9 +794,8 @@ public final class AggRewriter {
                 }
             }
 
-            // The fetch items: keys, and items that read measures.
             List<KQLParser.FetchItemContext> items = fetch.fetchItem();
-            List<String> keys = new ArrayList<>(); // expression text per key
+            List<String> keys = new ArrayList<>();
             Map<KQLParser.FetchItemContext, Integer> keyOf = new LinkedHashMap<>();
             boolean any = !having.isEmpty();
             for (var item : items) {
@@ -973,8 +907,6 @@ public final class AggRewriter {
             }
         }
 
-        // ----- the input -----
-
         private void sources() {
             List<KQLParser.SourceContext> all = new ArrayList<>();
             all.add(select.source());
@@ -991,8 +923,6 @@ public final class AggRewriter {
                 }
             }
         }
-
-        // ----- agg calls -----
 
         private List<KQLParser.FunctionContext> aggCalls(ParseTree root) {
             List<KQLParser.FunctionContext> out = new ArrayList<>();
@@ -1030,7 +960,6 @@ public final class AggRewriter {
             }
         }
 
-        /** Whether a column is read outside an aggregate: outside agg(), sum(), count(). */
         private boolean fieldOutsideAgg(ParseTree t) {
             // agg() with an OVER clause is refused by use(), which says so
             if (t instanceof KQLParser.FunctionContext f
@@ -1123,7 +1052,6 @@ public final class AggRewriter {
                     });
         }
 
-        /** A measure whose expression reads measures: it holds agg() calls. */
         private boolean isDerived(Measure m) {
             return m.getExpression() != null && callsAgg(m.getExpression());
         }
@@ -1207,8 +1135,6 @@ public final class AggRewriter {
                                                     + "'"));
         }
 
-        // ----- measures -> layers -----
-
         private void prepare() {
             for (Layer layer : layers.values()) {
                 focus = layer.uses.isEmpty() ? select : layer.uses.get(0).call;
@@ -1225,7 +1151,6 @@ public final class AggRewriter {
                         layer.identity.addAll(names);
                         break;
                     } catch (Refusal notExposed) {
-                        // try the next key
                     }
                 }
                 layer.keyless = layer.identity.isEmpty();
@@ -1254,7 +1179,6 @@ public final class AggRewriter {
                                                     + "'"));
         }
 
-        /** Sets up the tables a measure joins in its layer; each must lead to one row. */
         private void join(Layer layer, Use u) {
             if (u.measure.getJoins() == null) {
                 return;
@@ -1272,7 +1196,6 @@ public final class AggRewriter {
                                                                 + j.getEntity()
                                                                 + "'"));
                 Table table = table(Tables.identifier(entity));
-                // the table it starts from: the measure's own, or the one of an earlier join
                 String fromAlias = layer.alias;
                 Table fromTable = layer.table;
                 if (j.getFrom() != null) {
@@ -1374,7 +1297,6 @@ public final class AggRewriter {
             return e;
         }
 
-        /** The measure expression with its bare column names replaced by columns of the layer. */
         private String expression(
                 Layer layer, Use use, KQLParser.ExpressionContext e, boolean direct) {
             // The pieces of the text to replace: a bare column name becomes a column of the layer;
@@ -1477,7 +1399,6 @@ public final class AggRewriter {
             if (!entityOfAlias.containsKey(home)) {
                 return false;
             }
-            // walk the tree from the home alias; every alias is reached once, by one link
             java.util.Set<String> seen = new java.util.HashSet<>(List.of(home));
             List<Edge> todo = new ArrayList<>(edges);
             boolean progress = true;
@@ -1524,7 +1445,6 @@ public final class AggRewriter {
             return toOneTables(tableOfAlias(near), tableOfAlias(far));
         }
 
-        /** The same table, names and qualifier parts compared without case. */
         private static boolean sameTable(TableIdentifier a, TableIdentifier b) {
             if (!a.name().equalsIgnoreCase(b.name())
                     || a.qualifier().size() != b.qualifier().size()) {
@@ -1633,7 +1553,6 @@ public final class AggRewriter {
             return typedNull(family, "measure '" + u.measure.getName() + "'");
         }
 
-        /** A NULL of the type of a column family, for padding a union. */
         private String typedNull(String family, String what) {
             return switch (family) {
                 case "INTEGER", "SMALLINT", "BIGINT" -> "to_integer(NULL)";
@@ -1700,12 +1619,10 @@ public final class AggRewriter {
             }
         }
 
-        /** The NULL that stands in for group key {@code i} on the rows of a rolled-up total. */
         private String keyNull(int i) {
             KQLParser.FieldContext f = keyFields.get(i);
             focus = f != null ? f : select.fetchClause();
             if (f == null) {
-                // an expression: its type is what the query gives it, asked of the transpiler
                 KQLParser.ExpressionContext e = keyExprs.get(i);
                 focus = e;
                 return typedNull(familyOfKey(e), "group key " + text(e));
@@ -1732,8 +1649,6 @@ public final class AggRewriter {
             }
             return typedNull(family, "group key " + text(f));
         }
-
-        // ----- the output -----
 
         private String build(
                 List<KQLParser.FetchItemContext> items,
@@ -1851,7 +1766,6 @@ public final class AggRewriter {
                 source = prefix + "aggu";
             }
             if (rollup) {
-                // One row per grouping set and key; the set number is dropped in the query below.
                 List<String> cols = new ArrayList<>();
                 cols.add("t.g g");
                 for (int i = 0; i < keys.size(); i++) {
@@ -1896,9 +1810,6 @@ public final class AggRewriter {
             return sb.toString();
         }
 
-        /**
-         * The query without layers: the user's own graph, the measures written out as aggregates.
-         */
         private String buildDirect(
                 List<KQLParser.FetchItemContext> items,
                 Map<KQLParser.FetchItemContext, Integer> keyOf,
@@ -1942,12 +1853,8 @@ public final class AggRewriter {
             return finalQuery;
         }
 
-        // ----- rooted(): a domain of its own for every measure -----
-
-        /** The source graph and the row filter of one layer. */
         private record Domain(String graph, String filter) {}
 
-        /** A link of the query: {@code to} is joined to {@code from}. */
         private record Edge(String from, String to, KQLParser.LinkContext link) {}
 
         private List<Edge> edges;
@@ -2115,7 +2022,6 @@ public final class AggRewriter {
         private Domain domainOf(Layer l, List<String> rows) {
             String home = l.alias;
             focus = select;
-            // the tree of the query, walked from the measure's alias
             Map<String, List<Edge>> next = new LinkedHashMap<>();
             for (Edge e : edges()) {
                 next.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e);
@@ -2135,7 +2041,6 @@ public final class AggRewriter {
                     }
                 }
             }
-            // the aliases on the way from the measure to an alias, the alias last
             java.util.function.Function<String, List<String>> path =
                     x -> {
                         List<String> p = new ArrayList<>();
@@ -2162,7 +2067,6 @@ public final class AggRewriter {
                         return true;
                     };
 
-            // the filters that reach this measure, and the aliases they restrict through
             List<String> applied = new ArrayList<>();
             java.util.Set<String> inner = new java.util.LinkedHashSet<>();
             for (int i = 0; i < rowParts.size(); i++) {
@@ -2193,7 +2097,6 @@ public final class AggRewriter {
                             .add(text(rowParts.get(i)));
                 }
             }
-            // the aliases the keys read: joined from the measure, or crossed in
             java.util.Set<String> optional = new java.util.LinkedHashSet<>();
             java.util.Set<String> crossed = new java.util.LinkedHashSet<>();
             for (var e : keyExprs) {
@@ -2264,7 +2167,6 @@ public final class AggRewriter {
                                             last.stop.getStopIndex())));
         }
 
-        /** The expression as written, each agg call as {table.measure}. */
         private String shownText(
                 KQLParser.ExpressionContext e, List<KQLParser.FunctionContext> calls) {
             int from = e.start.getStartIndex();
@@ -2309,7 +2211,6 @@ public final class AggRewriter {
                 if (header != null && !calls.isEmpty()) {
                     List<String> read =
                             calls.stream().flatMap(c -> readsOf(c).stream()).distinct().toList();
-                    // exactly one measure, or computed from measures: round(agg(..), 2), a ratio
                     columns.put(
                             header,
                             calls.size() == 1
@@ -2376,7 +2277,6 @@ public final class AggRewriter {
             return useOf(call).layer.table.getName();
         }
 
-        /** The measures a call reads: itself, or what a derived measure is made of. */
         private List<String> readsOf(KQLParser.FunctionContext call) {
             Derived d = derivedOf(call);
             if (d == null) {
@@ -2392,7 +2292,6 @@ public final class AggRewriter {
             return direct ? u.direct : rollup ? "r." + u.column() : "max(t." + u.column() + ")";
         }
 
-        /** The expression of a derived measure, the measures it reads replaced by their columns. */
         private String expandDerived(Derived d) {
             var e = d.expression();
             int base = e.start.getStartIndex();
@@ -2409,7 +2308,6 @@ public final class AggRewriter {
             return "(" + sb.append(src.substring(at)) + ")";
         }
 
-        /** The text of a node with every agg(...) call replaced by the merged column. */
         private String replaceAggs(ParserRuleContext ctx) {
             List<KQLParser.FunctionContext> calls = aggCalls(ctx);
             calls.sort(Comparator.comparingInt(c -> c.start.getStartIndex()));
@@ -2433,8 +2331,6 @@ public final class AggRewriter {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-
     /**
      * Rewrites a whole query: every select that reads a measure directly, innermost first. The
      * blocks of a select are put in front of the block (or the main query) that holds it, and the
@@ -2442,7 +2338,7 @@ public final class AggRewriter {
      * user and a branch of a set operation each stay where they were and read their measures.
      */
     private final class Driver {
-        private final List<Mapped> parts = new ArrayList<>(); // the WITH blocks, as text
+        private final List<Mapped> parts = new ArrayList<>();
         private Mapped main;
         private final Map<String, OutputColumn> columns = new LinkedHashMap<>();
         private final List<Rewritten.OwnTable> ownTables = new ArrayList<>();
@@ -2517,7 +2413,7 @@ public final class AggRewriter {
                 }
 
                 int at = s.start.getStartIndex();
-                int part = parts.size(); // the main query, unless the select is in a block
+                int part = parts.size();
                 for (int i = 0; i < parts.size(); i++) {
                     int end = i + 1 < parts.size() ? starts[i + 1] : starts[parts.size()];
                     if (at >= starts[i] && at < end) {
@@ -2559,7 +2455,6 @@ public final class AggRewriter {
             }
         }
 
-        /** The text of the query, and where each part starts in it. */
         private Mapped assemble(int[] starts) {
             if (parts.isEmpty()) {
                 starts[0] = 0;
@@ -2581,7 +2476,6 @@ public final class AggRewriter {
             return Mapped.concat(out);
         }
 
-        /** The selects that read a measure directly (not through a select inside them). */
         private List<KQLParser.SelectContext> marked(KQLParser.QueryContext q) {
             List<KQLParser.FunctionContext> fns = new ArrayList<>();
             collect(q, KQLParser.FunctionContext.class, fns);
@@ -2625,8 +2519,6 @@ public final class AggRewriter {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-
     /**
      * Measures that pass through blocks. A {@code WITH} block may fetch a measure of its table as a
      * column ({@code FETCH e.deptno deptno, e.sum_sal payroll}); nothing is evaluated there, the
@@ -2635,11 +2527,6 @@ public final class AggRewriter {
      * takes its source graph and its filter, and each column of the block is replaced by what the
      * block fetched. The chain of blocks one reads from another is expanded one step at a time.
      * What is left is a query without those blocks, which the rewriter handles as it always did.
-     *
-     * <p>Only a select with the block as its one source (no link) and an {@code agg()} over a
-     * column of it is expanded; the block must not group, aggregate, be distinct or limit its rows,
-     * since then its rows are not the rows of its source. Positions of a refusal in a query that
-     * was expanded refer to the expanded text.
      */
     private String passThrough(String kql) {
         if (kql == null || !kql.contains("WITH")) {
@@ -2703,12 +2590,8 @@ public final class AggRewriter {
         throw new Refusal("blocks that pass measures through are nested too deep");
     }
 
-    /**
-     * One change to the text of a query: the characters from..to (inclusive) become {@code with}.
-     */
     private record Edit(int from, int to, String with) {}
 
-    /** The label a fetch item gives its column: its header, else the name of a bare field. */
     private static String labelOf(KQLParser.FetchItemContext item) {
         if (item.h != null) {
             return item.h.getText();
@@ -2896,7 +2779,6 @@ public final class AggRewriter {
                 name = next;
                 continue;
             }
-            // the block over an entity: the column is a measure of it
             var entity = model.getEntity(b.source().name.getText()).orElse(null);
             if (entity == null) {
                 return null;
@@ -2978,7 +2860,6 @@ public final class AggRewriter {
         return null;
     }
 
-    /** The block a select reads measures of: its one source, with an agg() over its columns. */
     private KQLParser.BlockContext readsBlockMeasure(
             KQLParser.SelectContext sel, Map<String, KQLParser.BlockContext> blocks) {
         if (sel.source().name == null) {
@@ -3008,7 +2889,6 @@ public final class AggRewriter {
         return null;
     }
 
-    /** Whether the field is inside an agg() call below {@code root}. */
     private static boolean insideAgg(ParseTree field, ParseTree root) {
         for (ParseTree t = field.getParent(); t != null && t != root; t = t.getParent()) {
             if (t instanceof KQLParser.FunctionContext f && "agg".equals(f.func.getText())) {
@@ -3018,7 +2898,6 @@ public final class AggRewriter {
         return false;
     }
 
-    /** Whether the expression is a bare measure of the entity the block reads. */
     private boolean holdsMeasure(KQLParser.SelectContext block, KQLParser.ExpressionContext e) {
         if (e.field() == null
                 || e.getChildCount() != 1
@@ -3034,7 +2913,6 @@ public final class AggRewriter {
         return Measures.find(measures, table, e.field().name.getText()).isPresent();
     }
 
-    /** The select with the source and the columns of the block it reads put in. */
     private String expandBlock(
             String text, KQLParser.SelectContext s, KQLParser.BlockContext block) {
         String name = block.ID().getText();
@@ -3058,7 +2936,6 @@ public final class AggRewriter {
                 throw new Refusal(MeasureText.of("block-aggregates", name));
             }
         }
-        // what each column of the block is
         Map<String, KQLParser.ExpressionContext> columns = new LinkedHashMap<>();
         for (var item : fetch.fetchItem()) {
             String label = null;
@@ -3185,8 +3062,6 @@ public final class AggRewriter {
         }
         return text;
     }
-
-    // ---------------------------------------------------------------------------------------
 
     private static void conjuncts(
             KQLParser.Logical_expressionContext c, List<KQLParser.Logical_expressionContext> out) {

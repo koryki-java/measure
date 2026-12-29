@@ -5,21 +5,9 @@ import ai.koryki.antlr.Range;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Where the text of a rewritten query comes from in the query the user wrote.
- *
- * <p>The rewritten KQL is what core validates and renders, so a {@code Violation} or a {@code
- * RangeException} carries a {@link Range} into <em>that</em> text. {@link #toOriginal(Range)} turns
- * it into the range the user can see: a piece copied from the query (a filter, a key, the sources
- * and links) maps exactly, character for character; a piece the rewriter made (the layer and
- * aggregate blocks, {@code max(t.v1)}) maps to what caused it, mostly the {@code agg(...)} call or
- * the select that holds it.
- */
+/** Where the text of a rewritten query comes from in the query the user wrote. */
 public final class SourceMap {
 
-    /**
-     * The rewritten characters {@code start..end} (end exclusive) and the original they stand for.
-     */
     record Span(int start, int end, int from, int to, boolean linear) {}
 
     private final String original;
@@ -32,7 +20,6 @@ public final class SourceMap {
         this.spans = List.copyOf(spans);
     }
 
-    /** The map of a query that was not rewritten: every character stands for itself. */
     public static SourceMap identity(String kql) {
         return new SourceMap(kql, kql, List.of(new Span(0, kql.length(), 0, 0, true)));
     }
@@ -123,7 +110,6 @@ public final class SourceMap {
         return new SourceMap(original, rewritten + separator + tail, out);
     }
 
-    /** The rewritten query this map belongs to. */
     public String rewritten() {
         return rewritten;
     }
@@ -138,7 +124,6 @@ public final class SourceMap {
         return toOriginal(start, Math.max(start, stop));
     }
 
-    /** The same for the offsets {@code start..end} (end exclusive) of the rewritten text. */
     public Range toOriginal(int start, int end) {
         int lo = Integer.MAX_VALUE;
         int hi = Integer.MIN_VALUE;
@@ -164,12 +149,10 @@ public final class SourceMap {
         return new Range(position(original, lo), position(original, hi + 1));
     }
 
-    /** The range of the characters {@code from..to} (inclusive) of a text. */
     static Range range(String text, int from, int to) {
         return new Range(position(text, from), position(text, Math.max(from, to) + 1));
     }
 
-    /** Line and column (both 1-based) of an offset. */
     private static Position position(String text, int offset) {
         int line = 1;
         int lineStart = 0;

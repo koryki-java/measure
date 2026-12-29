@@ -24,15 +24,10 @@ import ai.koryki.measure.catalog.TableMeasures;
 import java.util.List;
 import java.util.Optional;
 
-/**
- * Lookups in and additions to a {@link MeasureCatalog}, kept off the data class as core keeps its
- * own.
- */
 public final class Measures {
 
     private Measures() {}
 
-    /** The measures of the table, in the order they were written; none for a table without. */
     public static List<Measure> of(MeasureCatalog catalog, TableIdentifier table) {
         return catalog.getTables().stream()
                 .filter(t -> identifier(t).equals(table))
@@ -40,7 +35,6 @@ public final class Measures {
                 .toList();
     }
 
-    /** The measures of the table of this name that has no qualifier of its own. */
     public static List<Measure> of(MeasureCatalog catalog, String table) {
         return of(catalog, Tables.identifier(null, table));
     }
@@ -54,7 +48,6 @@ public final class Measures {
         return find(catalog, Tables.identifier(null, table), name);
     }
 
-    /** Adds the measure to the table, which is created if it is new; returns the catalog. */
     public static MeasureCatalog add(
             MeasureCatalog catalog, TableIdentifier table, Measure measure) {
         TableMeasures entry =
@@ -78,12 +71,10 @@ public final class Measures {
         return add(catalog, Tables.identifier(null, table), measure);
     }
 
-    /** The table an entry of the catalog is about. */
     public static TableIdentifier identifier(TableMeasures entry) {
         return Tables.identifier(entry.getQualifier(), entry.getTable());
     }
 
-    /** True if no table has a measure. */
     public static boolean isEmpty(MeasureCatalog catalog) {
         return catalog.getTables().stream().allMatch(t -> t.getMeasures().isEmpty());
     }

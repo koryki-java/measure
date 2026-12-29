@@ -13,7 +13,6 @@ class MeasureTextTest {
 
     private static final String BUNDLE = "ai.koryki.measure.generator.messages";
 
-    /** A new language is tested once it stands here. */
     private static final List<Locale> LANGUAGES = List.of(Locale.GERMAN);
 
     @Test

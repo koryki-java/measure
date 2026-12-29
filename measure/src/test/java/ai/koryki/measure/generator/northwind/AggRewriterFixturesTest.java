@@ -27,7 +27,6 @@ import java.util.Locale;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** The measures corpus of koryki-java/northwind, on its DuckDB database. */
 class AggRewriterFixturesTest extends FixturesTest {
 
     private AggRewriter rewriter;
@@ -79,7 +78,6 @@ class AggRewriterFixturesTest extends FixturesTest {
      */
     @Test
     void aQueryThatCannotFanOutIsWrittenWithoutLayers() {
-        // orders -> customers is many to one, in either way of writing it
         for (String q :
                 List.of(
                         "FIND customers c, c VIA same_customer orders o FETCH c.country, agg(o.total_freight) freight",
@@ -97,7 +95,6 @@ class AggRewriterFixturesTest extends FixturesTest {
     void aQueryThatCanFanOutKeepsTheLayers() {
         for (String q :
                 List.of(
-                        // two tables with measures
                         "FIND customers c, c VIA same_customer orders o, o VIA same_order order_details od FETCH c.country, agg(o.total_freight) freight, agg(od.units) units",
                         // the share-of-total follow-up: a windowed total over the groups
                         "FIND customers c, c VIA same_customer orders o, o VIA same_order order_details od FETCH c.country, agg(o.total_freight) freight, agg(o.total_freight) / sum(agg(o.total_freight)) OVER () share, agg(od.units) units",
@@ -108,7 +105,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                         // a group key that reads no column is grouped by as it is, which
                         // PostgreSQL and SQL Server refuse
                         "FIND orders o FETCH 'total' metric, agg(o.total_freight) freight",
-                        // an outer link
                         "FIND customers c, c + orders o VIA same_customer FETCH c.country, agg(o.total_freight) freight")) {
             assertPlainOrLayered(q, false);
         }
@@ -129,7 +125,6 @@ class AggRewriterFixturesTest extends FixturesTest {
                     + "FILTER c.country = 'Germany' AND od.product_id < 30\n"
                     + "FETCH c.country, agg(o.total_freight) freight, agg(od.units) units";
 
-    /** The range of {@code text} in the query's line {@code line} (1-based), stop exclusive. */
     private static Range at(int line, String text) {
         String l = QUERY.split("\n")[line - 1];
         int col = l.indexOf(text) + 1;
@@ -176,7 +171,6 @@ class AggRewriterFixturesTest extends FixturesTest {
     void aRangeOfCoreIsCarriedBack() {
         Rewritten r = rewriter.rewrite(QUERY);
         String kql = r.kql();
-        // as core would report it: line and column of the rewritten text, stop exclusive
         int from = offset(kql, "od.product_id < 30", 2);
         int line = 1 + (int) kql.substring(0, from).chars().filter(c -> c == '\n').count();
         int col = from - kql.lastIndexOf('\n', from - 1);
@@ -196,7 +190,6 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void aRefusalPointsAtTheCallThatCausedIt() {
-        // line 2: FETCH c.country, agg(o.nothing)
         assertEquals(new Range(2, 18, 2, 32), refusedAt(HEAD + "FETCH c.country, agg(o.nothing)"));
     }
 
@@ -210,7 +203,6 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void aRefusalWithoutAPlaceIsTheWholeClause() {
-        // FETCH DISTINCT with ROLLUP: the fetch clause
         Range r = refusedAt(HEAD + "FETCH DISTINCT c.country, agg(o.total_freight) ROLLUP");
         assertEquals(2, r.getStart().getLine());
     }
@@ -231,7 +223,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         assertEquals(kql, map.rewritten());
         int from = kql.indexOf("DRAW bar");
         assertEquals(new Range(5, 1, 5, 9), map.toOriginal(from, from + "DRAW bar".length()));
-        // what was in front of it is unchanged
         int call = kql.indexOf("max(t.v1)");
         assertEquals(at(3, "agg(o.total_freight)"), map.toOriginal(call, call + 9));
     }
@@ -289,7 +280,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         assertEquals(
                 "{orders.total_freight} / {orders.order_count}",
                 r.columns().get("per_order").shown());
-        // a column that is exactly one measure is in measures(), not here
         assertEquals(2, r.columns().size());
         assertEquals(
                 List.of("orders.total_freight", "orders.order_count"),
@@ -302,7 +292,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         assertPlainWithTheRowsOf(
                 from + "FETCH c.country country ASC, agg(o.order_count) n, agg(o.order_count) m",
                 from + "FETCH c.country country ASC, agg(o.order_count) n, count(o) m");
-        // in one expression with a measure, and in a predicate of its own or with a measure
         assertPlainWithTheRowsOf(
                 from
                         + "FILTER agg(o.order_count) > 10\n"
@@ -326,11 +315,9 @@ class AggRewriterFixturesTest extends FixturesTest {
 
     @Test
     void aPlainAggregateNextToAMeasureIsRefusedWhereRowsRepeat() {
-        // count() would count the rows of the rewriter's own block, not the orders
         Rewritten r = rewriter.rewrite(HEAD + "FETCH c.country, agg(o.total_freight) + count() x");
         assertEquals(1, r.violations().size());
         assertTrue(r.violations().get(0).contains("plain aggregate"), r.violations().toString());
-        // and in a predicate on a measure
         r =
                 rewriter.rewrite(
                         HEAD
@@ -348,7 +335,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         Rewritten r = rewriter.rewrite(q);
         assertEquals(1, r.violations().size());
         assertTrue(r.violations().get(0).contains("aggd1"), r.violations().toString());
-        // at the name the user wrote
         assertEquals(new Range(1, 6, 1, 11), r.problems().get(0).range());
     }
 
@@ -368,7 +354,6 @@ class AggRewriterFixturesTest extends FixturesTest {
         Rewritten r = rewriter.rewrite(HEAD + "FETCH c.country, agg(o.total_freight) f");
         assertTrue(r.columns().get("f").isMeasure());
         assertEquals("orders.total_freight", r.columns().get("f").measure());
-        // a key is not a column of measures
         assertEquals(1, r.columns().size());
     }
 

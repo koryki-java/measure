@@ -30,7 +30,6 @@ public record Rewritten(
         List<Problem> problems,
         List<OwnTable> ownTables) {
 
-    /** Without {@link #ownTables()}: no measure was evaluated over its own table. */
     public Rewritten(
             String kql,
             Map<String, OutputColumn> columns,
@@ -62,7 +61,6 @@ public record Rewritten(
      */
     public record Problem(Message text, ai.koryki.antlr.Range range) {
 
-        /** The reason in English. */
         public String message() {
             return text.toString();
         }
