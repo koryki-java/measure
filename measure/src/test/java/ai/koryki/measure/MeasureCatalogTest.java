@@ -42,8 +42,8 @@ class MeasureCatalogTest {
             CatalogLoader.readSchemaJson(
                     "{ \"name\": \"d\", \"relations\": [], \"concepts\": { \"money\": {"
                             + " \"typeFamily\": \"DECIMAL\", \"unit\": \"EUR\" } }, \"tables\": ["
-                            + " { \"name\": \"orders\", \"columns\": [ { \"name\": \"id\","
-                            + " \"pkPos\": 1, \"concept\": { \"typeFamily\": \"INTEGER\" } },"
+                            + " { \"name\": \"orders\", \"primaryKey\": [\"id\"], \"columns\": [ { \"name\": \"id\","
+                            + " \"concept\": { \"typeFamily\": \"INTEGER\" } },"
                             + " { \"name\": \"amount\", \"conceptRef\": \"money\" } ] },"
                             + " { \"name\": \"notes\", \"columns\": [ { \"name\": \"text\","
                             + " \"concept\": { \"typeFamily\": \"TEXT\" } } ] } ] }");

@@ -80,7 +80,7 @@ class AggRewriterFixturesTest extends FixturesTest {
                         .filter(t -> t.getName().equalsIgnoreCase("dept"))
                         .findFirst()
                         .orElseThrow();
-        dept.getColumns().forEach(c -> c.setPkPos(0));
+        dept.setPrimaryKey(null);
         key.accept(dept);
         return new AggRewriter(copy, model, measures);
     }
@@ -615,15 +615,13 @@ class AggRewriterFixturesTest extends FixturesTest {
      * a table with no key, as the database has it. Restored afterwards: the schema is shared.
      */
     private void withBonusKeyless(Runnable test) {
-        var columns = Tables.find(schema, "bonus").orElseThrow().getColumns();
-        List<Integer> saved = columns.stream().map(c -> c.getPkPos()).toList();
-        columns.forEach(c -> c.setPkPos(0));
+        var bonus = Tables.find(schema, "bonus").orElseThrow();
+        List<String> saved = bonus.getPrimaryKey();
+        bonus.setPrimaryKey(null);
         try {
             test.run();
         } finally {
-            for (int i = 0; i < columns.size(); i++) {
-                columns.get(i).setPkPos(saved.get(i));
-            }
+            bonus.setPrimaryKey(saved);
         }
     }
 
