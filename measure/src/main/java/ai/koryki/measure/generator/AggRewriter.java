@@ -15,6 +15,7 @@ import ai.koryki.iql.functions.FunctionCatalog;
 import ai.koryki.iql.functions.FunctionDefinition;
 import ai.koryki.iql.functions.FunctionKind;
 import ai.koryki.iql.functions.StandardFunctions;
+import ai.koryki.kql.KQLLexer;
 import ai.koryki.kql.KQLParser;
 import ai.koryki.kql.KQLReader;
 import ai.koryki.measure.Measures;
@@ -28,9 +29,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.misc.Interval;
 import org.antlr.v4.runtime.tree.ParseTree;
 
@@ -69,12 +70,9 @@ public final class AggRewriter {
 
     private static final System.Logger LOG = System.getLogger(AggRewriter.class.getName());
 
-    private static final Pattern AGG = Pattern.compile("(?<![a-z0-9])agg\\s*\\(");
-
     /** The names of the blocks the rewriter generates, with the prefix of a later select. */
     private static final Pattern GENERATED =
-            Pattern.compile(
-                    "(?<![A-Za-z0-9_])(?:q[0-9]+)?agg(?:[dm][0-9]+(?:s[0-9]+)?|u|r)(?![A-Za-z0-9_])");
+            Pattern.compile("(?:q[0-9]+)?agg(?:[dm][0-9]+(?:s[0-9]+)?|u|r)");
 
     private final Model model;
     private final Schema schema;
@@ -301,12 +299,14 @@ public final class AggRewriter {
                                                         + measure
                                                         + "'"));
         List<String> entities = new ArrayList<>(List.of(entity));
-        Matcher reads =
-                Pattern.compile("(?<![a-z_0-9])agg\\s*\\(\\s*([a-z_][a-z_0-9]*)\\.")
-                        .matcher(m.getExpression());
-        while (reads.find()) {
-            if (!entities.contains(reads.group(1))) {
-                entities.add(reads.group(1));
+        List<Token> read = tokens(m.getExpression());
+        for (int i = 0; i + 3 < read.size(); i++) {
+            // agg(entity.measure
+            if (isAggCall(read, i)
+                    && read.get(i + 2).getType() == KQLLexer.ID
+                    && read.get(i + 3).getType() == KQLLexer.DOT
+                    && !entities.contains(read.get(i + 2).getText())) {
+                entities.add(read.get(i + 2).getText());
             }
         }
         StringBuilder probe = new StringBuilder("FIND " + entities.get(0) + " p1");
@@ -337,8 +337,35 @@ public final class AggRewriter {
         return type;
     }
 
-    // a call of agg(), not a longer name that ends in it
-    private static final Pattern DERIVED = Pattern.compile("(?<![a-z_0-9])agg\\s*\\(");
+    /**
+     * What the parser reads of a text: comments are left out, and a string is one token. So a word
+     * in a comment or a string is never taken for a name or a call.
+     */
+    private static List<Token> tokens(String text) {
+        try {
+            return new KQLReader(text, false)
+                    .getTokens().getTokens().stream()
+                            .filter(t -> t.getChannel() == Token.DEFAULT_CHANNEL)
+                            .toList();
+        } catch (java.io.IOException e) {
+            // reading from a string: not a fault of the query
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static boolean isAggCall(List<Token> tokens, int i) {
+        return tokens.get(i).getType() == KQLLexer.ID
+                && "agg".equals(tokens.get(i).getText())
+                && i + 1 < tokens.size()
+                && tokens.get(i + 1).getType() == KQLLexer.LEFT_PAREN;
+    }
+
+    /** Whether the text calls agg(); also said of a text that does not parse. */
+    private static boolean callsAgg(String text) {
+        List<Token> tokens = tokens(text);
+        return java.util.stream.IntStream.range(0, tokens.size())
+                .anyMatch(i -> isAggCall(tokens, i));
+    }
 
     private static final java.util.Set<String> NUMERIC =
             java.util.Set.of("INTEGER", "SMALLINT", "BIGINT", "DECIMAL", "FLOAT", "DOUBLE");
@@ -415,7 +442,7 @@ public final class AggRewriter {
     }
 
     public Rewritten rewrite(String kql) {
-        if (kql == null || !AGG.matcher(kql).find()) {
+        if (kql == null || !callsAgg(kql)) {
             return Rewritten.unchanged(kql);
         }
         try {
@@ -426,7 +453,7 @@ public final class AggRewriter {
             }
             // A VISUALIZE clause is not part of what is rewritten: cut off before, put back after.
             String data = kql.substring(0, cut).stripTrailing();
-            if (!AGG.matcher(data).find()) {
+            if (!callsAgg(data)) {
                 return Rewritten.unchanged(kql);
             }
             Rewritten r = new Driver(passThrough(data)).run();
@@ -1098,7 +1125,7 @@ public final class AggRewriter {
 
         /** A measure whose expression reads measures: it holds agg() calls. */
         private boolean isDerived(Measure m) {
-            return m.getExpression() != null && DERIVED.matcher(m.getExpression()).find();
+            return m.getExpression() != null && callsAgg(m.getExpression());
         }
 
         /**
@@ -2522,12 +2549,13 @@ public final class AggRewriter {
          * further selects): a query that uses such a name itself would clash with them.
          */
         private void reservedNames(String text) {
-            Matcher m = GENERATED.matcher(text);
-            if (m.find()) {
-                Refusal r = new Refusal(MeasureText.of("name-reserved", m.group()));
-                r.from = m.start();
-                r.to = m.end() - 1;
-                throw r;
+            for (Token t : tokens(text)) {
+                if (t.getType() == KQLLexer.ID && GENERATED.matcher(t.getText()).matches()) {
+                    Refusal r = new Refusal(MeasureText.of("name-reserved", t.getText()));
+                    r.from = t.getStartIndex();
+                    r.to = t.getStopIndex();
+                    throw r;
+                }
             }
         }
 

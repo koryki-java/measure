@@ -241,7 +241,7 @@ class AggRewriterFixturesTest extends FixturesTest {
         ai.koryki.iql.LinkResolver resolver =
                 NorthwindService.resolver().queryRewriter(new MeasureQueryRewriter(rewriter));
         return new ai.koryki.kql.Generator<>(
-                resolver, new SqlQueryRenderer(ZoneId.of("UTC")), Headers::of);
+                resolver, () -> new SqlQueryRenderer(ZoneId.of("UTC")), Headers::of);
     }
 
     @Test

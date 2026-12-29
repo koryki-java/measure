@@ -17,6 +17,9 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A word in a string or a comment is no longer taken for a name.** `FILTER e.job <> 'aggr'` was refused as a use of a
+  reserved name, and `agg /* ... */ (e.sum_sal)` was not seen as a call. The rewriter reads the tokens of the query now,
+  not its text.
 - **Symmetric relations take the plain form.** A relation marked `symmetric` was never recognised as leading to one
   row, so on a catalog that marks its relations that way every query with a link was written with layers. The rows
   were right, the SQL was longer and slower than needed.

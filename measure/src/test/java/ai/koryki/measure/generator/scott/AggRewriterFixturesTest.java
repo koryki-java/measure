@@ -92,6 +92,27 @@ class AggRewriterFixturesTest extends FixturesTest {
     }
 
     @Test
+    void onlyANameIsReservedNotAWordInAStringOrAComment() {
+        for (String kql :
+                List.of(
+                        "FIND emp e FILTER e.job <> 'aggr' FETCH e.job job, agg(e.sum_sal) s",
+                        "FIND emp e FETCH e.job /* aggu */ job, agg(e.sum_sal) s")) {
+            var rw = rewriter.rewrite(kql);
+            org.junit.jupiter.api.Assertions.assertTrue(rw.ok(), () -> kql + rw.violations());
+        }
+        var name = rewriter.rewrite("FIND emp aggr FETCH aggr.job job, agg(aggr.sum_sal) s");
+        org.junit.jupiter.api.Assertions.assertFalse(name.ok());
+    }
+
+    @Test
+    void aCallIsFoundByItsTokens() {
+        String call = "FIND emp e FETCH e.job job, agg /* the total */ (e.sum_sal) s";
+        org.junit.jupiter.api.Assertions.assertNotEquals(call, rewriter.rewrite(call).kql());
+        String text = "FIND emp e FETCH e.job job, 'agg(' t";
+        org.junit.jupiter.api.Assertions.assertEquals(text, rewriter.rewrite(text).kql());
+    }
+
+    @Test
     void aWindowedTotalOfAMeasureIsAWindowOverTheGroups() {
         // the share-of-total follow-up: the windowed sum adds up the groups, not the rows
         String share =
