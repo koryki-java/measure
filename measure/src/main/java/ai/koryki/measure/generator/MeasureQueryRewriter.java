@@ -1,8 +1,14 @@
 package ai.koryki.measure.generator;
 
+import ai.koryki.iql.LinkResolver;
 import ai.koryki.iql.validate.ValidateException;
 import ai.koryki.iql.validate.Violation;
 import ai.koryki.kql.QueryRewriter;
+import ai.koryki.measure.catalog.MeasureCatalog;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * The measures as a {@link QueryRewriter}: attach it to the resolver of a catalog ({@code
@@ -22,6 +28,26 @@ public final class MeasureQueryRewriter implements QueryRewriter {
 
     public MeasureQueryRewriter(AggRewriter rewriter) {
         this.rewriter = rewriter;
+    }
+
+    /**
+     * The resolvers of a catalog with measures: each reads {@code agg(alias.measure)}, so that
+     * everything built on the resolver accepts it. One resolver for each language, made when it is
+     * asked for.
+     */
+    public static Function<Locale, LinkResolver> resolvers(
+            Function<Locale, LinkResolver> plain, MeasureCatalog measures) {
+        Map<Locale, LinkResolver> byLocale = new ConcurrentHashMap<>();
+        return locale ->
+                byLocale.computeIfAbsent(
+                        locale,
+                        l -> {
+                            LinkResolver r = plain.apply(l);
+                            return r.queryRewriter(
+                                    new MeasureQueryRewriter(
+                                            new AggRewriter(
+                                                    r.getSchema(), r.getModel(), measures)));
+                        });
     }
 
     @Override
