@@ -2233,6 +2233,12 @@ public final class AggRewriter {
             if (item.DESC() != null) {
                 sb.append(" DESC");
             }
+            if (item.ASC_NULLS_FIRST() != null) {
+                sb.append(" ASC_NULLS_FIRST");
+            }
+            if (item.DESC_NULLS_FIRST() != null) {
+                sb.append(" DESC_NULLS_FIRST");
+            }
             if (item.idx != null) {
                 sb.append(' ').append(item.idx.getText());
             }
