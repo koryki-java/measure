@@ -408,4 +408,13 @@ class RootedDomainTest {
                                         + " FETCH e.job job, agg(e.emp_count) emps, agg(p.species_count) species")
                         .isEmpty());
     }
+
+    /** The condition on the department of an employee is one on the employees, and leaves the pets alone. */
+    @Test
+    void anExistsIsAFilterOfTheTableItStartsFrom() {
+        String without = " FILTER NOT EXISTS (e VIA same_department dept d FILTER d.dname = 'SALES')";
+        AggRewriter none = model(FilterDirection.NONE);
+        String pets = rows(none, LINK + BOTH_MEASURES).get(0).split("\\|")[1];
+        assertEquals(List.of("8|" + pets), rows(none, LINK + without + BOTH_MEASURES));
+    }
 }
