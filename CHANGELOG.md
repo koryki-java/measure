@@ -14,6 +14,7 @@ All notable changes to this project are documented here.
 - **A plain aggregate next to `agg()`**: `FETCH d.year, agg(ss.tickets), count_distinct(ss.customer_sk)`, also
   in one expression with a measure and in the `FILTER`. It works where the query needs no layers and is refused
   elsewhere, as before.
+- `ASC_NULLS_FIRST` and `DESC_NULLS_FIRST` of core are kept in the rewritten query.
 
 ### Fixed
 
