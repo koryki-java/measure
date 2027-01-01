@@ -314,6 +314,21 @@ class AggRewriterFixturesTest extends FixturesTest {
                 rw.violations().toString().contains("correlated"), rw.violations().toString());
     }
 
+    /**
+     * What an EXISTS links is its own, and reads nothing of a query around the one it stands in.
+     */
+    @Test
+    void anExistsIsNoCorrelationOfTheQueryItStandsIn() {
+        var rw =
+                rewriter.rewrite(
+                        "FIND emp e, e VIA same_owner + pet p"
+                                + " FILTER NOT EXISTS (e VIA same_department dept d FILTER d.dname = 'SALES')"
+                                + " FETCH agg(e.emp_count) n");
+        org.junit.jupiter.api.Assertions.assertTrue(rw.ok(), () -> "" + rw.violations());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                csv(rw.kql()).strip().endsWith("\"8\""), csv(rw.kql()));
+    }
+
     @Test
     void fetchDistinctIsPassedOnAndChangesNoRows() {
         String by = "FIND emp e FETCH %s e.deptno deptno, agg(e.sum_sal) s";

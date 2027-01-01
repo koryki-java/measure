@@ -91,6 +91,27 @@ class AggRewriterFixturesTest extends FixturesTest {
         }
     }
 
+    /** With layers and without: the sort of the query stands in what is written. */
+    @Test
+    void aSortWithNullFirstIsKept() {
+        String links = "FIND customers c, c VIA same_customer orders o";
+        String fanOut = links + ", o VIA same_order order_details od";
+        for (String from : List.of(links, fanOut)) {
+            for (String sort : List.of("ASC_NULLS_FIRST", "DESC_NULLS_FIRST")) {
+                String q =
+                        from
+                                + " FETCH c.region r "
+                                + sort
+                                + " 2, agg(o.total_freight) f "
+                                + sort
+                                + " 1";
+                String written = rewriter.rewrite(q).kql();
+                assertTrue(written.contains(sort + " 2"), written);
+                assertTrue(written.contains(sort + " 1"), written);
+            }
+        }
+    }
+
     @Test
     void aQueryThatCanFanOutKeepsTheLayers() {
         for (String q :

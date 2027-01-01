@@ -889,22 +889,32 @@ public final class AggRewriter {
                     declared.add(link.source().alias.getText());
                 }
             }
-            List<KQLParser.FieldContext> fields = new ArrayList<>();
-            fieldsOutsideSelects(select, true, fields);
-            return fields.stream().anyMatch(f -> !declared.contains(f.alias.getText()));
+            return readsForeign(select, declared, true);
         }
 
-        private void fieldsOutsideSelects(
-                ParseTree t, boolean root, List<KQLParser.FieldContext> out) {
+        /** An EXISTS is no select, and what it links is declared for what stands in it alone. */
+        private static boolean readsForeign(
+                ParseTree t, java.util.Set<String> declared, boolean root) {
             if (!root && t instanceof KQLParser.SelectContext) {
-                return;
+                return false;
             }
             if (t instanceof KQLParser.FieldContext f) {
-                out.add(f);
+                return !declared.contains(f.alias.getText());
+            }
+            java.util.Set<String> known = declared;
+            if (t instanceof KQLParser.ExistsContext e) {
+                if (!declared.contains(e.existslink().from.getText())) {
+                    return true;
+                }
+                known = new java.util.HashSet<>(declared);
+                known.addAll(declaredBy(e));
             }
             for (int i = 0; i < t.getChildCount(); i++) {
-                fieldsOutsideSelects(t.getChild(i), false, out);
+                if (readsForeign(t.getChild(i), known, false)) {
+                    return true;
+                }
             }
+            return false;
         }
 
         private void sources() {
@@ -2004,12 +2014,33 @@ public final class AggRewriter {
             return sameTable(Tables.startIdentifier(r), Tables.endIdentifier(r));
         }
 
+        /**
+         * Of the query the tree stands in: what an EXISTS links itself is not among them, the table
+         * it starts from is.
+         */
         private static java.util.Set<String> aliasesOf(ParseTree t) {
-            List<KQLParser.FieldContext> fields = new ArrayList<>();
-            collect(t, KQLParser.FieldContext.class, fields);
             java.util.Set<String> out = new java.util.LinkedHashSet<>();
-            fields.forEach(f -> out.add(f.alias.getText()));
+            if (t instanceof KQLParser.FieldContext f) {
+                out.add(f.alias.getText());
+                return out;
+            }
+            for (int i = 0; i < t.getChildCount(); i++) {
+                out.addAll(aliasesOf(t.getChild(i)));
+            }
+            if (t instanceof KQLParser.ExistsContext e) {
+                declaredBy(e).forEach(out::remove);
+                out.add(e.existslink().from.getText());
+            }
             return out;
+        }
+
+        private static java.util.Set<String> declaredBy(KQLParser.ExistsContext e) {
+            java.util.Set<String> declared = new java.util.HashSet<>();
+            declared.add(e.existslink().source().alias.getText());
+            for (var link : e.link()) {
+                declared.add(link.source().alias.getText());
+            }
+            return declared;
         }
 
         /**
@@ -2232,6 +2263,12 @@ public final class AggRewriter {
             }
             if (item.DESC() != null) {
                 sb.append(" DESC");
+            }
+            if (item.ASC_NULLS_FIRST() != null) {
+                sb.append(" ASC_NULLS_FIRST");
+            }
+            if (item.DESC_NULLS_FIRST() != null) {
+                sb.append(" DESC_NULLS_FIRST");
             }
             if (item.idx != null) {
                 sb.append(' ').append(item.idx.getText());
