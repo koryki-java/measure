@@ -2014,7 +2014,10 @@ public final class AggRewriter {
             return sameTable(Tables.startIdentifier(r), Tables.endIdentifier(r));
         }
 
-        /** Of the query the tree stands in: what an EXISTS links itself is not among them, the table it starts from is. */
+        /**
+         * Of the query the tree stands in: what an EXISTS links itself is not among them, the table
+         * it starts from is.
+         */
         private static java.util.Set<String> aliasesOf(ParseTree t) {
             java.util.Set<String> out = new java.util.LinkedHashSet<>();
             if (t instanceof KQLParser.FieldContext f) {
