@@ -1,7 +1,7 @@
 package ai.koryki.measure.generator;
 
-import ai.koryki.catalog.CatalogIndex;
 import ai.koryki.antlr.Message;
+import ai.koryki.catalog.CatalogIndex;
 import ai.koryki.catalog.Tables;
 import ai.koryki.catalog.domain.Attribute;
 import ai.koryki.catalog.domain.Entity;
