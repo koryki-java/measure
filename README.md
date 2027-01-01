@@ -8,32 +8,30 @@ unevaluated aggregate; a query that reads it asks for its value in the context o
 rows it aggregates are the rows of its table, each counted once, however the query joins or filters.
 How a measure is evaluated is not part of this project's model class; see [REWRITE.md](docs/REWRITE.md).
 
+## Apache Ossie
+
+`agg()` follows `AGG()` of [Apache Ossie](https://github.com/apache/ossie), as its
+[relational query interface](https://github.com/apache/ossie/blob/main/core-spec/relational_semantics.md) defines
+it: a measure counts each row of its source once per group, whatever the query joins. The interface is a draft, and
+koryki is not a conforming implementation of it:
+
+- The queries are KQL, not SQL, and the rows are identified by the primary key or a unique key of the table.
+- Measures that do not belong to each other are each calculated over their own table, where Ossie keeps the join.
+- `METRIC()`, a measure defined inside a query, is not implemented: measures are kept in a file.
+
+Queries translated from Ossie's compliance cases are part of the fixtures of
+[koryki-java/scott](https://github.com/koryki-java/scott).
+
 ## Two parts
 
 | Package | Part |
 |---|---|
 | `ai.koryki.measure.catalog` | The measure data classes, and nothing else: `Measure`, `MeasureCatalog` (getters and setters, no logic, as core's `catalog.schema`) |
 | `ai.koryki.measure` | What is done with them, as core's `catalog` does with its classes: `MeasureCatalogLoader` (read, write), `MeasureCheck` (against a schema), `MeasureCopy`, `Measures` (look up, add) |
-| `ai.koryki.measure.generator` | `AggRewriter`: KQL with `agg(alias.measure)` in, plain KQL out, with the columns' provenance. The pattern and its limits are in [REWRITE.md](docs/REWRITE.md) |
+| `ai.koryki.measure.generator` | `AggRewriter`: KQL with `agg(alias.measure)` in, plain KQL out, with the columns' provenance. How it works and what it refuses is in [REWRITE.md](docs/REWRITE.md) |
 
-## Why beside the catalog, not in it
 
-The measures are kept in a file of their own, next to the catalog, and are checked against it when they
-are read. Three reasons, in the order of their weight:
-
-- **A catalog that is written again keeps them.** Core's classes know nothing of measures, so a
-  `db.json` that is read by core and written back (by a tool that introspects a database, say) would
-  lose any measure it carried. A separate file is not touched.
-- **No inheritance from core.** Measures in `db.json` would need a subclass of core's `Table` and a
-  mapper that builds it. That works (it was tried: core reads such a file and ignores the property),
-  but it ties this project to the internals of a core class, and core's own copies of a table
-  (`SchemaCopy`) would drop the extension.
-- **Release independence.** A change of the measure model needs no release of core.
-
-What it costs: a table that is renamed in the catalog leaves its measures behind. The loader refuses
-that, at read, naming the table.
-
-## The file
+## The file measures.json
 
 ```json
 {
@@ -85,27 +83,6 @@ twice or equal to a column, two concepts, and a concept the schema cannot resolv
 expression, and it does not ask for a primary key: the identity of the rows is for whoever evaluates the
 measure to ask for.
 
-### Ranges
-
-Core validates and renders the **rewritten** KQL, so the `Range` of a `Violation` or a `RangeException`
-points into text the user never wrote. `Rewritten.map()` carries it back:
-
-```java
-Range shown = r.map().toOriginal(violation.getRange());
-```
-
-A piece copied from the query (sources, links, filters, group keys, `LIMIT`) maps exactly, character for
-character. A piece the rewriter made (the layer and aggregate blocks, `max(t.v1)`) maps to what caused it:
-the `agg(...)` call, the fetch item, or else the select. The map is built across all passes, so it also
-holds for `WITH` blocks, sub-queries and set operations. A query without `agg` maps to itself.
-
-A refusal has its range too: `r.problems()` pairs each message of `r.violations()` with the `Range` of the
-`agg(...)` call, fetch item, clause or (for a syntax error) token in the **user's** query, so nothing needs to be
-mapped. A refusal that names nothing is put on the part the rewriter was working on, at worst the whole query.
-
-The name `agg` is reserved: core's `FunctionValidator` refuses an `agg(...)` that reaches it
-un-rewritten, at the call, instead of passing it on to the database.
-
 ### Rewrite
 
 ```java
@@ -133,11 +110,18 @@ the default. See *A domain for every measure* in [REWRITE.md](docs/REWRITE.md).
 
 ## Tests
 
-File-based, against the shared fixture corpora of the repositories that own the catalogs (`measures.json` and the
-queries live there, the goldens too): `koryki-java/northwind` (`./gradlew test`) and `koryki-java/tpcds`
-(`./gradlew tpcdsTest`, the measures of Apache Ossie's TPC-DS model). `./gradlew check` runs both; `-Dfixtures.write=true`
-writes missing goldens. A checkout is found as `-Dtest.root` / `-Dtpcds.root`, a Gradle property of the same name, or
-the sibling directory. The catalog snapshots come from `mavenLocal` first (`publishToMavenLocal` in those repositories).
+File-based, against the fixture corpora of the repositories that own the catalogs (`measures.json`, the queries and
+the goldens live there), one task each:
+
+| Task | Corpus | Checkout |
+|---|---|---|
+| `./gradlew test` | `koryki-java/northwind` | `test.root` |
+| `./gradlew tpcdsTest` | `koryki-java/tpcds` | `tpcds.root` |
+| `./gradlew scottTest` | `koryki-java/scott`, with the cases from the Apache Ossie discussions | `scott.root` |
+
+A checkout is given as `-D<name>` or a Gradle property of that name; without one, the sibling directory is taken.
+`-Dfixtures.write=true` writes missing goldens. `./gradlew verify` runs all three and writes the record of a release,
+see [VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Build
 

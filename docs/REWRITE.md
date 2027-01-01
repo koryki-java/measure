@@ -1,148 +1,74 @@
-# The KQL the rewriter emits
+# How `agg()` is evaluated
 
-`ai.koryki.measure.generator.AggRewriter` implements the pattern below (first version, DuckDB tests in
-`AggRewriterTest`, each answer compared with a plain truth query). The rest of this page is the spike that
-it rests on, and the list of what it does not do yet.
+`ai.koryki.measure.generator.AggRewriter` takes a KQL query that reads measures with `agg(alias.measure)` and
+returns KQL without `agg`, which koryki-core validates and renders for any of its dialects. The database knows
+nothing of measures. This page describes what the rewriter does, what it refuses and what is tested.
 
-## Spike results
+The rule: **`agg()` evaluates a measure over the rows of its table, each once per group**, however the joins of
+the query repeat them. The query decides the groups and which rows take part (links, filters, `ROLLUP`), not what
+is counted once. An order with lines in two categories counts in both category rows and once in the total. This
+is `AGG()` of Apache Ossie (guarantee G2); where koryki differs is said under *Measures that do not belong to each
+other*.
 
-Status: **spike, six of eight dialects.** Everything below was run against the Northwind DuckDB with koryki-core 0.4.2 and
-compared with a plain query that has no fan-out. The spike code was thrown away; the patterns are here.
+## What goes in, what comes out
 
-Goal: rewrite a KQL query that reads measures with `agg(...)` into KQL without `agg`, so that each measure counts
-each of its source rows once per group (Ossie G2), on every dialect, with nothing but KQL constructs that core
-already renders.
+- `rewrite(kql)` returns `Rewritten`: the plain `kql`, the output `columns` that read measures, a `map` that carries
+  positions back to the user's query, and `ownTables`. A refused query has `violations` and `problems` instead of
+  `kql`; the messages are in English and German.
+- A query without `agg` is returned unchanged. A `VISUALIZE` clause is cut off before rewriting and put back.
+- `MeasureQueryRewriter.resolvers(...)` puts the rewriter in front of a core `LinkResolver`, so that everything
+  built on the resolver accepts `agg()`.
+- The text of sources, links, filters and group keys is copied from the query, not generated again.
 
-## The pattern that works
+The rewriter writes one of two forms. It takes the **plain form** where no join can repeat the rows of a measure,
+and the **layers** everywhere else.
 
-One **distinct layer** per source table of the measures, one **aggregate block** per layer, a **pad-and-union
-block**, and an **outer merge**. The query is: customers, their orders, the lines of the orders; two measures,
-`freight` (sum of `orders.freight`) and `units` (sum of `order_details.quantity`), grouped by country.
+## The layers
+
+Two measures of two tables over a join that repeats the orders (Northwind corpus, `fanout_two_tables`):
 
 ```
-WITH d1 AS (
+FIND customers c, c VIA same_customer orders o, o VIA same_order order_details od
+FETCH c.country, agg(o.total_freight) freight, agg(od.units) units
+```
+
+becomes
+
+```
+WITH
+aggd1 AS (
  FIND customers c, c VIA same_customer orders o, o VIA same_order order_details od
- FETCH DISTINCT o.order_id oid, c.country k, o.freight f
-),
-d2 AS (
+ FETCH DISTINCT o.order_id i1, c.country k1, o.freight c1),
+aggm1 AS (FIND aggd1 x FETCH x.k1 k1, sum(x.c1) v1),
+aggd2 AS (
  FIND customers c, c VIA same_customer orders o, o VIA same_order order_details od
- FETCH DISTINCT od.order_id oid, od.product_id pid, c.country k, od.quantity q
-),
-m1 AS (FIND d1 x FETCH x.k k, sum(x.f) v1),
-m2 AS (FIND d2 y FETCH y.k k, sum(y.q) v2),
-u AS (
- FIND m1 a
- FETCH a.k k, a.v1 v1, to_integer(NULL) v2
+ FETCH DISTINCT od.order_id i1, od.product_id i2, c.country k1, od.quantity c1),
+aggm2 AS (FIND aggd2 x FETCH x.k1 k1, sum(x.c1) v2),
+aggu AS (FIND aggm1 a FETCH a.k1 k1, a.v1 v1, to_integer(NULL) v2
  UNIONALL
- FIND m2 b
- FETCH b.k k, to_decimal(NULL, 18, 4) v1, b.v2 v2
-)
-FIND u t
-FETCH t.k, max(t.v1) freight, max(t.v2) units
+ FIND aggm2 a FETCH a.k1 k1, to_decimal(NULL, 18, 4) v1, a.v2 v2)
+FIND aggu t
+ FETCH t.k1 country, max(t.v1) freight, max(t.v2) units
 ```
 
-1. **Distinct layer** `dN`: the *whole* original `FIND` tree and its filters, then `FETCH DISTINCT` of the identity of
-   the measure's table (its primary key, all columns, e.g. `order_id, product_id` for `order_details`), the group keys
-   and the arguments of the aggregate. This is Ossie's reference strategy (section 9) without `ANY_VALUE`: the
-   arguments are functionally determined by the identity, so one row per identity is exact.
-2. **Aggregate block** `mN`: the measure's aggregate over its distinct layer, grouped by the keys. Measures of one
-   table share a layer (`sum`, `count`, `avg` of `orders` all read `d1`).
-3. **Pad-and-union** `u`: every block is padded with typed NULLs for the columns of the others, joined by
-   `UNIONALL`. The padding sits in a level of its own so that no aggregate select has a constant to group by.
-4. **Outer merge**: group by the keys, `max` of each measure column. Each key has one row per measure, the others
-   are NULL, so `max` returns the value (`max` also works for text and dates).
+1. **Distinct layer** `aggdN`, one for each table that has measures in the query: the whole source graph with its row
+   filters, then `FETCH DISTINCT` of the identity of the table's rows, the group keys and the arguments of the
+   aggregates. The identity is the primary key, else a unique key over NOT NULL columns.
+2. **Aggregate block** `aggmN`: the measures of that table over its layer, grouped by the keys.
+3. **Union** `aggu`: every block is padded with NULLs for the columns of the others.
+4. **Outer select**: groups by the keys and takes `max` of each measure column, which is the one value that is not
+   padding. A predicate on a measure (`HAVING`), the order and the limit are here.
 
-## What was verified (DuckDB)
+A condition of a measure is written into its aggregate, never into the `FILTER` of the layer, which all measures of
+the table share.
 
-| Case | Result |
-|---|---|
-| Plain fan-out `sum(o.freight)` over customers, orders, lines | **wrong**: Argentina 1772.67, the truth is 598.58 |
-| The pattern above, freight and units per country | equals the truth queries on all rows shown (Argentina 598.58 / 339) |
-| `sum`, `count`, `avg` of the same table, per country | all equal the truth (Argentina 598.58, 16, 37.41125) |
-| Nullable group key (`region`) | the NULL group is kept, 38239.05 freight and 30841 units, as the truth |
-| No group key (grand total) | one row, freight 64942.69, as the truth |
-| Integer measures | stay integers when the padding is `to_integer(NULL)` |
-| Expression as aggregate argument over a distinct layer | works (`unit_price * quantity`) |
+Three things koryki does not take, which is why the form looks like this:
 
-## Filters, HAVING, ordering (DuckDB)
+- Aggregate blocks cannot be joined on their keys, and a join on a key would not be null-safe.
+- Two sources without a link are not an error: koryki infers a join. The rewriter always links what it joins.
+- A typed NULL in an aggregate block would land in `GROUP BY`; the padding therefore has a level of its own.
 
-Germany, freight (orders) and units (order lines), compared with plain truth queries.
-
-| Case | How it is written | Result |
-|---|---|---|
-| Filter on a dimension | the original `FILTER` is copied into **every** distinct layer | equal (11283.28 / 9213) |
-| Filter on another dataset than the measure (`od.product_id < 30`) | the same copy; the `DISTINCT` layer counts each order once | freight 8594.65 equals the distinct truth; the plain fan-out query gives **13539.01** |
-| Measure with its own condition | `case(cond, value)` inside the aggregate, over the distinct layer: `sum(case(x.f > 100, x.f))`, `count(case(x.f > 100, x.oid))` | equal (7863.75, 6987, count 32) |
-| Filter on measures (HAVING) | on the **outermost** `FIND`: `FILTER max(t.v1) > 10000 AND max(t.v2) > 9250` | equal (USA only); renders as `HAVING` |
-| Order and limit on a measure | on the outermost `FIND`: `max(t.v1) freight DESC` ... `LIMIT 3` | equal (USA, Germany, Austria) |
-
-Rules that follow:
-
-- A measure's own condition goes **into its aggregate**, never into the layer's `FILTER`: the layer is shared by all
-  measures of the table, and a `FILTER` there would change them all.
-- The sort direction follows the header: `expr header DESC`. `expr DESC header` is a syntax error.
-- `WITH` cannot be nested: `FIND (WITH ...)` and a `WITH` inside a block are refused. HAVING, ordering and limit
-  therefore have to be written on the outermost `FIND`, and the rewriter has to merge the `WITH` blocks the user
-  query already has with its own.
-- A threshold above every group returns no rows without an error (a first test used 20000 and looked broken).
-
-## Dialects
-
-The query with sum, count and avg was run on each dialect through the core Northwind engine and compared per country
-with two plain truth queries (all 21 countries, tolerance 1e-3). Run once, 2026-11-22.
-
-| Dialect | Result |
-|---|---|
-| DuckDB | equal (earlier runs) |
-| PostgreSQL 17, MariaDB 11.8, Oracle Free, Trino, SQLite | **equal**, 21 of 21 rows, no mismatch |
-| SQL Server, Snowflake | not run then; see *The corpus on every dialect* below |
-
-`AggRewriter` output (7 queries: two tables with a fan-out join, shared layer with count and avg, a filter on another
-table, HAVING with sort and limit, `agg(a) / agg(b)`, a measure with its own `case`, no group key) was run on each
-dialect through the core Northwind engine and compared with the DuckDB result, rounded to two decimals, run once
-2026-11-22:
-
-| Dialect | AggRewriter output |
-|---|---|
-| PostgreSQL 17, MariaDB 11.8, Oracle Free, Trino, SQLite | **equal** on all 7 queries |
-| SQL Server, Snowflake | not run then; see *The corpus on every dialect* below |
-
-Typed NULL padding with `to_integer(NULL)` and `to_decimal(NULL, 18, 4)` renders and runs on all six (text: see ROLLUP).
-The spike test was a copy of each module's Northwind engine test; it is not kept.
-
-## What does not work, and must never be emitted
-
-- **Joining the aggregate blocks.** `FIND m1 a, a [k=k] m2 b` fails: the columns of `[..=..]` are resolved against the
-  *entity* the block reads, not against the aliases of its `FETCH` ("unknown column 'k' on orders"), and a block whose
-  source is itself a block fails with "unknown start entity: d1". A join on the group key is also not null-safe.
-- **Two blocks without a link.** `FIND m1 a, m2 b` is not an error: koryki **infers** a join (here on `order_id`) and
-  groups by it. A grand total of two blocks returned 830 rows. The rewriter must never emit a `FIND` with two or
-  more sources and no explicit link.
-- **Padding inside the aggregate block.** `FETCH x.k k, sum(x.f) v1, to_decimal(NULL, 18, 4) v2` renders
-  `GROUP BY ..., CAST(NULL AS DECIMAL(18, 4))`. A constant in `GROUP BY` is refused by some dialects (SQL Server, not
-  tried) and turns a grand total over no rows into zero rows instead of one row of NULLs.
-
-## Open points
-
-1. **Types.** The shared domain pads a union with a typed NULL of the measure's type: its concept
-   (`typeFamily`), else the type core derives for its expression (`typeOf`, a probe query through the rewriter; never a
-   guess from a function name). A declared concept that disagrees is refused (`checkDeclaredType`). Typed NULL
-   spellings exist for the integer, decimal, float, text, date, timestamp and boolean families (`to_integer`,
-   `to_decimal(NULL, 18, 4)`, `to_text(to_integer(NULL))`, `to_date`, `to_timestamp`, `to_boolean`). Only integer and
-   decimal were run on the dialects; whether `to_decimal(NULL, 18, 4)` changes the declared precision of a DECIMAL
-   result is not checked. `rooted()` pads with the measure over no rows instead (above), which needs no type;
-   that sub-query in a `UNIONALL` branch was run on DuckDB only.
-2. **Dialects.** All seven ran the Northwind corpus on 2026-11-28 (below), the derived and the joined measure included. The SCOTT and TPC-DS corpora are DuckDB only: their data is not on the other servers.
-3. **Identity must be reachable.** Done: a measure whose key column is not an attribute of the entity is refused
-   with that reason; a table without a primary key is refused where the layers are needed (it is read in the plain form).
-4. **Not tried:** filters, HAVING, ordering and limit on dialects other than DuckDB; large data (each
-   layer repeats the whole join tree and does a `DISTINCT`). Division by zero is not the rewriter's: it writes `/` as KQL and core guards the divisor with
-   `NULLIF` (NULL on every dialect, `divide_semantics`); `aZeroDivisorGivesNullAsCoreGuardsTheDivision` runs it on DuckDB. A plain aggregate next to `agg()` is written in the plain form only (see below).
-5. **Not built:** a to-many join, which needs an identity of the keys of both tables.
-6. **Where the input is parsed.** Done: `KQLReader` parses the query and the rewriter splices the *text* of the
-   source graph, the row filters and the group keys, so what the user wrote is what is copied.
-
-## The plain form (no layers)
+## The plain form
 
 The layers exist because a join can repeat the rows of the measure's table. When it cannot, they only
 cost: a `SELECT DISTINCT` over the whole join, a regrouping, and CTEs that hide the query from the
@@ -320,7 +246,7 @@ to a **relation** of the schema, and is relative to it: it starts at the table w
 
 - **In the measure catalog** (`measures.json`), the file that is kept beside `db.json`: `"domain": "rooted"`
   and a `relations` list, one entry per relation. The plain `new AggRewriter(schema, model, measures)` reads
-  them, so a dataset that builds its rewriter from the catalog (demosrv does) needs no other setting. A file
+  them, so a dataset that builds its rewriter from the catalog needs no other setting. A file
   that says nothing is `shared`, as before. The loader refuses a relation the schema does not have, one
   listed twice, a missing direction, and a one-way direction on a relation from a table to itself.
 
@@ -376,7 +302,7 @@ A group that one layer has no rows for gets, from that layer, what the measure i
 rewriter asks the database, as `(FIND aggd2 x FILTER FALSE FETCH <the measure's expression>)`. That is 0 for
 a `count`, NULL for a `sum`, and whatever a `coalesce` or a ratio makes of them, with no list of aggregate
 functions and no type to write. The shared domain does not need it: there every layer has every group and the
-merge overwrites the padding, so it stays a typed NULL (see Open points, 1).
+merge overwrites the padding, so it stays a typed NULL (see *Types*).
 
 ## Measures that do not belong to each other
 
@@ -385,7 +311,7 @@ FIND item i, i VIA same_item store_sales ss, i VIA same_item store_returns sr
 FETCH i.category category, agg(ss.revenue) revenue, agg(sr.refunded) refunded
 ```
 
-In the shared domain `revenue` counts only the sales of products that were also returned. That is what the query says,
+In the shared domain, the source graph as written, `revenue` counts only the sales of products that were also returned. That is what the query says,
 and hardly ever what was asked. So the select is evaluated as `rooted()` does it, each measure over its own table. The
 catalog says nothing about it: the relations and the primary keys show how the tables with measures are linked in this
 query. It is decided for each select:
@@ -411,53 +337,52 @@ the result. Only `agg()` is covered: `sum(ss.net_paid)` counts the joined rows, 
 
 `OwnTableTest` compares every case with a query of one table.
 
-## The corpus on every dialect
+## Types
 
-The rewritten KQL of the Northwind corpus (`expected/kql/measures/rewrite/*.kql`, 14 queries) is run by
-`MeasuresDBEngineTest` of each dialect module of koryki-java/core: rendered to the dialect's SQL, executed on the live
-server, and compared with the stored rows and SQL. Run 2026-11-28 on the live servers, `skipped="0"` checked in
-the result files:
-
-| Dialect | Result |
-|---|---|
-| SQL Server | **14 of 14 pass** |
-| Snowflake | **14 of 14 pass** |
-
-That makes the six dialects of the earlier runs, plus these two, for the Northwind corpus. It covers what that corpus
-has (layers, outer links, ROLLUP, WITH blocks, sub-queries, set operations). The SCOTT and TPC-DS corpora have their
-data in DuckDB only, so the derived and the joined measures are also in the Northwind corpus (`derived_measure`,
-`joined_measure`: `order_details.revenue_per_order` and `order_details.beverage_revenue`). With these two the corpus is
-16 queries, and all 16 pass on SQL Server, Snowflake, PostgreSQL, MariaDB, Oracle, Trino and SQLite (2026-11-28; the
-rows equal the DuckDB rows).
-
-Four queries of the Northwind corpus have the domain of `rooted()` (the northwind test class picks them by their name
-prefix, `FixturesTest.rewriterFor`; a filter on an order or customer does not reach the lines of the order). Their layers
-differ, so a group has no row in one layer and the union pads it with the measure over no rows: `0` for the order count,
-NULL for a sum, NULL for a ratio whose divisor is that 0.
-
-| Query | What it adds |
-|---|---|
-| `rooted_left_flow` | the key reached by a left link (`o VIA same_order + od`), the German orders against all lines, and a derived ratio over a padded 0 |
-| `rooted_rollup` | the same domains with ROLLUP: padding in the per-product grouping set, and a total row |
-| `rooted_null_group` | a key behind two left links (`o`, `e`, `m`): the 96 orders of the employee who reports to nobody form the NULL group, which an inner link drops. No extra data is needed: the self relation `reports_to` gives a row without a partner |
-| `rooted_cross_small` | a key and a filter the relation lets nothing reach (direction `NONE`): a CROSS with the six shippers, every order counted in every group, the filter dropped from every measure. Cheap, about 13,000 rows before the `DISTINCT` |
-
-All four ran on SQL Server, PostgreSQL, MariaDB, Oracle, Trino and SQLite with the rows of the DuckDB golden
-(2026-12-05, 24 queries, `skipped="0"`), and on Snowflake the same day (24 of 24, `skipped="0"`). A ratio is rounded in the
-query: SQLite and DuckDB differ in the last digit of a double that ends in a 5 (769.9375).
+The union pads a column with a typed NULL of the measure's type: the type family of its concept, else the type core
+derives for its expression. A declared concept that disagrees with the expression is refused (`checkDeclaredType`).
+There are spellings for INTEGER, DECIMAL, FLOAT, TEXT, DATE, TIMESTAMP and BOOLEAN; a `count` needs none. A division
+is written as `/`, and core guards the divisor with `NULLIF`, so a zero divisor gives NULL on every dialect.
 
 ## What the rewriter refuses
 
-`FETCH DISTINCT` with `ROLLUP`,
-a plain aggregate next to `agg` where the query needs layers, a `FETCH` item that mixes `agg` with a column, `agg` with `OVER`, a correlated `agg` sub-query that needs layers,
-`agg` without a `FETCH`, an unknown alias or measure, a table without a primary key where the layers are needed, a column of the key or of a
-measure that is no attribute of the entity, a measure with a result type the padding is not written for (needs a
-concept: INTEGER, DECIMAL, FLOAT, TEXT, DATE, TIMESTAMP, BOOLEAN; a `count` needs none).
-A measure that passes through blocks: a column of a block that holds a measure used as a value (in a `FILTER` of a later
-block or of the select that evaluates it; it is evaluated with `agg()` only), a block that aggregates, is `DISTINCT`, has
-`ROLLUP` or a limit or is a set operation, a block column that does not exist, and a block that is linked to other
-sources in the select that reads `agg()` over it.
+A refusal is a message with the place in the query, never a guess.
 
-Not checked yet: the typed NULLs other than integer and decimal on the dialects, the SCOTT and TPC-DS corpora on any
-dialect but DuckDB, `COUNT(DISTINCT x)` and ordered-set aggregates as measures, large data, and the entity-to-table name
-mapping beyond `Entity.table`.
+- `agg` without a `FETCH`, with `OVER`, inside another aggregate, or with anything but one `alias.measure`.
+- An unknown alias or measure; a `FETCH` item or predicate that mixes a measure with a column outside an aggregate.
+- A plain aggregate next to `agg` where the query needs layers.
+- `FETCH DISTINCT` with `ROLLUP`.
+- A table without an identity where the layers are needed.
+- A correlated sub-query whose measures need layers.
+- A block that a measure cannot pass through: one that groups, aggregates, is `DISTINCT`, limits its rows or is a set
+  operation, and a measure column used as a value.
+- A derived measure or a measure with joins that breaks the rules of its section.
+- The names `aggd1`, `aggm1`, `aggu`, `aggr` and their like, which the rewriter uses itself.
+
+## Tests and dialects
+
+| Test | What it holds |
+|---|---|
+| `AggRewriterFixturesTest` (Northwind, TPC-DS, SCOTT) | the rewritten KQL, refusals, provenance, SQL and rows of each corpus, on DuckDB |
+| `OwnTableTest` | each measure over its own table against a query of that one table |
+| `RootedDomainTest`, `FilterDirectionCasesTest` | the rooted domain |
+| `MeasureCatalogTest` | reading, checking and writing the measure file |
+| `MeasuresDBEngineTest` in each dialect module of koryki-java/core | the rewritten Northwind KQL on the live database |
+
+`./gradlew verify` runs the suites here and records them, see [VERIFICATION.md](VERIFICATION.md). The 24 rewritten
+queries of the Northwind corpus passed on PostgreSQL, MariaDB, Oracle, SQL Server, SQLite, Trino and Snowflake with
+none skipped (2027-01-01, the core 0.6.0 sources); DuckDB runs them here. The TPC-DS and SCOTT corpora run on DuckDB
+only, as their data is not on the other servers.
+
+Four Northwind queries (`rooted_*`) have the rooted domain. They cover a left link, `ROLLUP`, a NULL group behind two
+left links and a key that nothing reaches. A ratio among them is rounded in the query, because SQLite and DuckDB
+differ in the last digit of a double.
+
+## Limits
+
+- No to-many join inside a measure, which would need an identity of the keys of both tables.
+- A table that states no key is not numbered by the rewriter.
+- Each layer repeats the whole source graph and does a `DISTINCT`; large data has not been measured.
+- Not tested: `COUNT(DISTINCT x)` and ordered-set aggregates as measures, and typed NULLs other than INTEGER and
+  DECIMAL on dialects other than DuckDB.
+- Apache Ossie's `METRIC()`, which defines a measure inside a query, is not implemented.
