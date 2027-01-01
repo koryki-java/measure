@@ -1,5 +1,6 @@
 package ai.koryki.measure.generator;
 
+import ai.koryki.catalog.CatalogIndex;
 import ai.koryki.antlr.Message;
 import ai.koryki.catalog.Tables;
 import ai.koryki.catalog.domain.Attribute;
@@ -48,6 +49,7 @@ public final class AggRewriter {
             Pattern.compile("(?:q[0-9]+)?agg(?:[dm][0-9]+(?:s[0-9]+)?|u|r)");
 
     private final Model model;
+    private final CatalogIndex index;
     private final Schema schema;
     private final MeasureCatalog measures;
     private final ConceptResolver concepts;
@@ -109,6 +111,7 @@ public final class AggRewriter {
         this.functions = functions;
         this.schema = schema;
         this.model = model;
+        this.index = new CatalogIndex(model);
         this.measures = measures;
         this.concepts = new ConceptResolver(schema);
     }
@@ -245,7 +248,7 @@ public final class AggRewriter {
      */
     public ai.koryki.catalog.types.TypeDescriptor typeOf(String entity, String measure) {
         Entity e =
-                model.getEntity(entity)
+                index.entity(entity)
                         .orElseThrow(
                                 () -> new IllegalArgumentException("unknown entity " + entity));
         TableIdentifier table = Tables.identifier(e);
@@ -338,7 +341,7 @@ public final class AggRewriter {
      *     than the derived one
      */
     public void checkDeclaredType(String entity, String measure) {
-        Entity e = model.getEntity(entity).orElseThrow();
+        Entity e = index.entity(entity).orElseThrow();
         TableIdentifier table = Tables.identifier(e);
         Measure m = Measures.find(measures, table, measure).orElseThrow();
         Concept c = m.getConcept();
@@ -1030,7 +1033,7 @@ public final class AggRewriter {
                 throw new Refusal(MeasureText.of("alias", alias, name));
             }
             Entity entity =
-                    model.getEntity(entityName)
+                    index.entity(entityName)
                             .orElseThrow(() -> new Refusal(MeasureText.of("entity", entityName)));
             TableIdentifier tableName = Tables.identifier(entity);
             return Measures.find(measures, tableName, name)
@@ -1047,7 +1050,7 @@ public final class AggRewriter {
         private void register(
                 KQLParser.FunctionContext call, String alias, String name, Measure measure) {
             String entityName = entityOfAlias.get(alias);
-            Entity entity = model.getEntity(entityName).orElseThrow();
+            Entity entity = index.entity(entityName).orElseThrow();
             TableIdentifier tableName = Tables.identifier(entity);
             Layer layer =
                     layers.computeIfAbsent(
@@ -1197,7 +1200,7 @@ public final class AggRewriter {
                 String where =
                         "measure '" + u.measure.getName() + "': join '" + j.getAlias() + "': ";
                 Entity entity =
-                        model.getEntity(j.getEntity())
+                        index.entity(j.getEntity())
                                 .orElseThrow(
                                         () ->
                                                 new Refusal(
@@ -1639,7 +1642,7 @@ public final class AggRewriter {
             }
             String entityName = entityOfAlias.get(f.alias.getText());
             Entity entity =
-                    model.getEntity(entityName)
+                    index.entity(entityName)
                             .orElseThrow(() -> new Refusal(MeasureText.of("entity", entityName)));
             TableIdentifier tableName = Tables.identifier(entity);
             Attribute a =
@@ -2816,7 +2819,7 @@ public final class AggRewriter {
                 name = next;
                 continue;
             }
-            var entity = model.getEntity(b.source().name.getText()).orElse(null);
+            var entity = index.entity(b.source().name.getText()).orElse(null);
             if (entity == null) {
                 return null;
             }
@@ -2942,7 +2945,7 @@ public final class AggRewriter {
                 || !block.source().alias.getText().equals(e.field().alias.getText())) {
             return false;
         }
-        var entity = model.getEntity(block.source().name.getText()).orElse(null);
+        var entity = index.entity(block.source().name.getText()).orElse(null);
         if (entity == null) {
             return false;
         }
