@@ -133,11 +133,18 @@ the default. See *A domain for every measure* in [REWRITE.md](docs/REWRITE.md).
 
 ## Tests
 
-File-based, against the shared fixture corpora of the repositories that own the catalogs (`measures.json` and the
-queries live there, the goldens too): `koryki-java/northwind` (`./gradlew test`) and `koryki-java/tpcds`
-(`./gradlew tpcdsTest`, the measures of Apache Ossie's TPC-DS model). `./gradlew check` runs both; `-Dfixtures.write=true`
-writes missing goldens. A checkout is found as `-Dtest.root` / `-Dtpcds.root`, a Gradle property of the same name, or
-the sibling directory. The catalog snapshots come from `mavenLocal` first (`publishToMavenLocal` in those repositories).
+File-based, against the fixture corpora of the repositories that own the catalogs (`measures.json`, the queries and
+the goldens live there), one task each:
+
+| Task | Corpus | Checkout |
+|---|---|---|
+| `./gradlew test` | `koryki-java/northwind` | `test.root` |
+| `./gradlew tpcdsTest` | `koryki-java/tpcds` | `tpcds.root` |
+| `./gradlew scottTest` | `koryki-java/scott`, with the cases from the Apache Ossie discussions | `scott.root` |
+
+A checkout is given as `-D<name>` or a Gradle property of that name; without one, the sibling directory is taken.
+`-Dfixtures.write=true` writes missing goldens. `./gradlew verify` runs all three and writes the record of a release,
+see [VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Build
 

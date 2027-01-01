@@ -1,7 +1,7 @@
 # The KQL the rewriter emits
 
-`ai.koryki.measure.generator.AggRewriter` implements the pattern below (first version, DuckDB tests in
-`AggRewriterTest`, each answer compared with a plain truth query). The rest of this page is the spike that
+`ai.koryki.measure.generator.AggRewriter` implements the pattern below (tested on DuckDB by the
+`AggRewriterFixturesTest` classes, one per corpus). The rest of this page is the spike that
 it rests on, and the list of what it does not do yet.
 
 ## Spike results

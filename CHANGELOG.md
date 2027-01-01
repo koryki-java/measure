@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+Needs `koryki-core` 0.6.0.
+
 ### Added
 
 - **Measures that do not belong to each other are each calculated over their own table.** Sales and returns that a
@@ -18,6 +22,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **An `EXISTS` is read as a filter of the table it starts from.** What it links itself counted as a reference to the
+  query around it.
 - **A word in a string or a comment is no longer taken for a name.** `FILTER e.job <> 'aggr'` was refused as a use of a
   reserved name, and `agg /* ... */ (e.sum_sal)` was not seen as a call. The rewriter reads the tokens of the query now,
   not its text.
