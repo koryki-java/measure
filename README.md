@@ -30,24 +30,8 @@ Queries translated from Ossie's compliance cases are part of the fixtures of
 | `ai.koryki.measure` | What is done with them, as core's `catalog` does with its classes: `MeasureCatalogLoader` (read, write), `MeasureCheck` (against a schema), `MeasureCopy`, `Measures` (look up, add) |
 | `ai.koryki.measure.generator` | `AggRewriter`: KQL with `agg(alias.measure)` in, plain KQL out, with the columns' provenance. How it works and what it refuses is in [REWRITE.md](docs/REWRITE.md) |
 
-## Why beside the catalog, not in it
 
-The measures are kept in a file of their own, next to the catalog, and are checked against it when they
-are read. Three reasons, in the order of their weight:
-
-- **A catalog that is written again keeps them.** Core's classes know nothing of measures, so a
-  `db.json` that is read by core and written back (by a tool that introspects a database, say) would
-  lose any measure it carried. A separate file is not touched.
-- **No inheritance from core.** Measures in `db.json` would need a subclass of core's `Table` and a
-  mapper that builds it. That works (it was tried: core reads such a file and ignores the property),
-  but it ties this project to the internals of a core class, and core's own copies of a table
-  (`SchemaCopy`) would drop the extension.
-- **Release independence.** A change of the measure model needs no release of core.
-
-What it costs: a table that is renamed in the catalog leaves its measures behind. The loader refuses
-that, at read, naming the table.
-
-## The file
+## The file measures.json
 
 ```json
 {
@@ -98,27 +82,6 @@ Measure revenue = Measures.find(measures, "orders", "revenue").orElseThrow();
 twice or equal to a column, two concepts, and a concept the schema cannot resolve. It does not parse the
 expression, and it does not ask for a primary key: the identity of the rows is for whoever evaluates the
 measure to ask for.
-
-### Ranges
-
-Core validates and renders the **rewritten** KQL, so the `Range` of a `Violation` or a `RangeException`
-points into text the user never wrote. `Rewritten.map()` carries it back:
-
-```java
-Range shown = r.map().toOriginal(violation.getRange());
-```
-
-A piece copied from the query (sources, links, filters, group keys, `LIMIT`) maps exactly, character for
-character. A piece the rewriter made (the layer and aggregate blocks, `max(t.v1)`) maps to what caused it:
-the `agg(...)` call, the fetch item, or else the select. The map is built across all passes, so it also
-holds for `WITH` blocks, sub-queries and set operations. A query without `agg` maps to itself.
-
-A refusal has its range too: `r.problems()` pairs each message of `r.violations()` with the `Range` of the
-`agg(...)` call, fetch item, clause or (for a syntax error) token in the **user's** query, so nothing needs to be
-mapped. A refusal that names nothing is put on the part the rewriter was working on, at worst the whole query.
-
-The name `agg` is reserved: core's `FunctionValidator` refuses an `agg(...)` that reaches it
-un-rewritten, at the call, instead of passing it on to the database.
 
 ### Rewrite
 
