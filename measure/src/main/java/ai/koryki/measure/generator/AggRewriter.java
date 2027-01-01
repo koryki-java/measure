@@ -323,7 +323,8 @@ public final class AggRewriter {
                 && tokens.get(i + 1).getType() == KQLLexer.LEFT_PAREN;
     }
 
-    private static boolean callsAgg(String text) {
+    /** Whether a query calls agg(), which only this rewriter can read. */
+    public static boolean callsAgg(String text) {
         List<Token> tokens = tokens(text);
         return java.util.stream.IntStream.range(0, tokens.size())
                 .anyMatch(i -> isAggCall(tokens, i));
