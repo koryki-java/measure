@@ -8,13 +8,27 @@ unevaluated aggregate; a query that reads it asks for its value in the context o
 rows it aggregates are the rows of its table, each counted once, however the query joins or filters.
 How a measure is evaluated is not part of this project's model class; see [REWRITE.md](docs/REWRITE.md).
 
+## Apache Ossie
+
+`agg()` follows `AGG()` of [Apache Ossie](https://github.com/apache/ossie), as its
+[relational query interface](https://github.com/apache/ossie/blob/main/core-spec/relational_semantics.md) defines
+it: a measure counts each row of its source once per group, whatever the query joins. The interface is a draft, and
+koryki is not a conforming implementation of it:
+
+- The queries are KQL, not SQL, and the rows are identified by the primary key or a unique key of the table.
+- Measures that do not belong to each other are each calculated over their own table, where Ossie keeps the join.
+- `METRIC()`, a measure defined inside a query, is not implemented: measures are kept in a file.
+
+Queries translated from Ossie's compliance cases are part of the fixtures of
+[koryki-java/scott](https://github.com/koryki-java/scott).
+
 ## Two parts
 
 | Package | Part |
 |---|---|
 | `ai.koryki.measure.catalog` | The measure data classes, and nothing else: `Measure`, `MeasureCatalog` (getters and setters, no logic, as core's `catalog.schema`) |
 | `ai.koryki.measure` | What is done with them, as core's `catalog` does with its classes: `MeasureCatalogLoader` (read, write), `MeasureCheck` (against a schema), `MeasureCopy`, `Measures` (look up, add) |
-| `ai.koryki.measure.generator` | `AggRewriter`: KQL with `agg(alias.measure)` in, plain KQL out, with the columns' provenance. The pattern and its limits are in [REWRITE.md](docs/REWRITE.md) |
+| `ai.koryki.measure.generator` | `AggRewriter`: KQL with `agg(alias.measure)` in, plain KQL out, with the columns' provenance. How it works and what it refuses is in [REWRITE.md](docs/REWRITE.md) |
 
 ## Why beside the catalog, not in it
 
