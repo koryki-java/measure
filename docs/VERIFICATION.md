@@ -9,9 +9,7 @@ failing suite, and writes `docs/verification/<version>.md` from the results, als
 The record names the version, date, commit, the pinned versions of core and the three catalogs, and for
 every suite the commit of the corpus checkout it read, tests, skipped and failed.
 
-A suite is **verified** only when tests ran, none was skipped and none failed. The scott suite skips the
-cases that compare against `expected.sql` of Apache Ossie unless a checkout is given
-(`-Possie.root=...`), and the record then says "not verified".
+A suite is **verified** only when tests ran, none was skipped and none failed.
 
 The task refuses to write from a tree with changes in tracked files (`-PallowDirty=true` for a trial
 run; `docs/verification` itself is exempt). The measures run on DuckDB inside the test process; the other
