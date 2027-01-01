@@ -13,9 +13,9 @@ koryki-core = "0.6.0"
 # The northwind repository: the catalog (with its measures.json) and the shared fixture corpus.
 koryki-northwind-catalog-version = "0.6.1"
 # The tpcds repository: the catalog (with its measures.json) and the DuckDB database.
-koryki-tpcds-version = "0.5.1-rc.2"
+koryki-tpcds-version = "0.6.0"
 # The scott repository: the catalog (with its measures.json) and the DuckDB database.
-koryki-scott-version = "0.5.2-rc.2"
+koryki-scott-version = "0.6.0"
 
 [plugins]
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
