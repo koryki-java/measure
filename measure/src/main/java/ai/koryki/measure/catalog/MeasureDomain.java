@@ -23,8 +23,11 @@ import java.util.Locale;
 /** The rows a measure is evaluated over in a query that reads several. */
 public enum MeasureDomain {
     /**
-     * The source graph of the query, as written, for every measure: the links the author wrote, and
-     * whether they are optional, say which rows are kept.
+     * The default. The source graph of the query, as written: the links the author wrote, and whether
+     * they are optional, say which rows are kept. The exception are measures that do not belong to
+     * each other, such as sales and returns of a product: each is evaluated over its own table, as
+     * in {@link #ROOTED}, as far as the query allows it. {@code AggRewriter#shared()} takes the
+     * graph as written for those too.
      */
     SHARED,
     /**
